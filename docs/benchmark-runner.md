@@ -100,6 +100,33 @@ Nullable review metrics remain distinct from measured zero, false, or empty
 values; medians, totals, booleans, and action arrays show partial coverage
 explicitly.
 
+Counting boundaries, so collectors on different lanes record the same events.
+A retrospective pilot derived these from hosted-review records, local review
+artifacts, merge receipts, and git; unknown stays `null`.
+
+- Window: opens at the first review event with a preserved exact-head artifact.
+  An in-window review that is referenced but not preserved makes the review
+  counts `null`, not a lower bound. Self-reports are not artifacts.
+- `review_attempts`: preserved review events (hosted, local, delta), valid or
+  not. `reviewed_heads`: distinct exact head SHAs among them.
+- `remediation_heads`: heads created to answer a review finding. Heads made
+  for CI fixes, rebases, or generated stamps are excluded, and a rebased copy
+  of an already-counted patch is not a new head.
+- `same_family_recurrences`: a blocker found by a review that follows a
+  remediation head and shares invariant, owner, and mechanism with an earlier
+  blocker. Mechanical candidates still need a recorded adjudication; `null`
+  when no review follows the last remediation head.
+- Lines: `gross_remediation_lines` is added plus deleted lines in remediation
+  commits; `rework_lines` is the deleted subset that blames to commits of the
+  same change; scope is added plus deleted lines from merge-base to head.
+- `terminal_full_review`: `true` only for a valid full-scope review at the
+  exact terminal head; `false` when the terminal head differs from every
+  reviewed head, even if patch-equivalent or owner-verified; `null` while the
+  change is open.
+- `escaped_relevant_defects`: `null` until a stated observation window closes.
+  Record `0` only then, with the window and as-of date in `notes`; "none
+  observed yet" is not zero. Rows without a benchmark grader use `success: null`.
+
 `token_estimate` may be a non-negative number or an object with `unit`, `input`, `output`, and `total`; if `input` and `output` are present, `total` is computed. `cost_estimate` may be a non-negative number or `{ "currency": "USD", "amount": 0.01 }`.
 
 Partial telemetry is allowed. If run configuration, token, cost, transcript, or trace data is unavailable, record `null` or omit the artifact path; the runner adds warnings instead of failing the row. When `model` is present but `observed_model` is unavailable, the runner warns so summaries do not accidentally treat a deployed product run as a pure model comparison. `benchmark-summary.mjs` surfaces warning counts and model-provenance rollups so those caveats remain visible in the report path.
