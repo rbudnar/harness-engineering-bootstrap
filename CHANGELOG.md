@@ -8,6 +8,20 @@ Released HEB sections use `## vX.Y.Z - YYYY-MM-DD`; see `docs/releases.md` for t
 
 ### Template Changes
 
+### Planner And Metadata
+
+### Migration
+
+### Validation
+
+### Rollback
+
+## v0.4.0 - 2026-12-21
+
+### Summary
+
+### Template Changes
+
 - Add portable simple architecture defaults for domain ownership, code placement, and review of structural changes.
 
 ### Planner And Metadata
