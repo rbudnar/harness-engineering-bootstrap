@@ -424,7 +424,7 @@ export function buildBootstrapPlan(survey, options = {}) {
   const currentVersionOverride = options.currentVersion || null;
   const currentVersion = options.currentVersion || survey.versionState.installedVersion || null;
   const operation = resolveOperationMode(options.mode || 'auto', survey);
-  const requiredCore = buildRequiredCore(survey);
+  const requiredCore = buildRequiredCore(survey, operation);
   const modules = moduleDefinitions.map((definition) => {
     const triggered = definition.trigger(survey);
     return {
@@ -720,10 +720,15 @@ export function parseArgs(args) {
   return parsed;
 }
 
-function buildRequiredCore(survey) {
+function buildRequiredCore(survey, operation) {
   const commandEvidence = survey.commands.map((command) => command.command);
   const docsReadme = findDocsReadmePath(survey.docs.files);
   const hasDecisionMemory = survey.docs.hasDecisionMemory;
+  const bootstrapArchitectureGuidance = operation === 'bootstrap'
+    ? ' Record domain owners for rules and authoritative data.'
+      + ' From the [simple architecture defaults](https://github.com/rbudnar/harness-engineering-bootstrap/blob/main/templates/references/simple-architecture.md), condense the opening rules, Before implementation, and Where code goes into the shared `AGENTS.md`.'
+      + ' Route structural changes to the complexity budget and review guidance.'
+    : '';
   const harnessValidationControls = survey.harnessControls.filter(isHarnessValidationControlPath);
   const harnessValidationAutomation = harnessValidationAutomationEvidence(survey, harnessValidationControls);
   const harnessValidationStatus = harnessValidationControls.length && harnessValidationAutomation.length
@@ -758,9 +763,10 @@ function buildRequiredCore(survey) {
       title: 'Architecture orientation',
       status: survey.docs.hasArchitecture ? 'present' : 'missing',
       evidence: survey.docs.architectureFiles,
-      action: survey.docs.hasArchitecture
+      action: (survey.docs.hasArchitecture
         ? 'Route architecture-changing tasks to the existing architecture document.'
-        : 'Add the smallest architecture note that explains module boundaries, data flow, and non-obvious runtime behavior.',
+        : 'Add the smallest architecture note that explains module boundaries, data flow, and non-obvious runtime behavior.')
+        + bootstrapArchitectureGuidance,
       smallerControl: 'Use README sections first if the architecture is tiny and stable.',
     },
     {

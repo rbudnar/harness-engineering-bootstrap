@@ -8,13 +8,21 @@ Released HEB sections use `## vX.Y.Z - YYYY-MM-DD`; see `docs/releases.md` for t
 
 ### Template Changes
 
+- Add portable simple architecture defaults for domain ownership, code placement, and review of structural changes.
+
 ### Planner And Metadata
 
+- Point bootstrap plans to the simple architecture defaults even when an architecture document already exists.
+
 ### Migration
+
+- In existing repos, record domain owners in the architecture docs, condense the opening rules and code-placement guidance into the existing agent instructions, and route structural changes to the complexity budget and review. Treat equivalent existing guidance as already satisfied. Direct adoption needs no reinstall or version metadata change.
 
 ### Validation
 
 ### Rollback
+
+- Revert the adoption edits in the target repo. If they were applied as a versioned update, restore the previous accepted HEB version metadata with those edits.
 
 ## v0.3.0 - 2026-11-20
 
