@@ -41,7 +41,7 @@ After changes in the target repo, rerun the planner and the target repo's valida
 node scripts/harness-bootstrap-plan.mjs --repo /absolute/path/to/target-repo --json
 ```
 
-For a repository that is already bootstrapped, use update mode against the release tag you want to adopt:
+An existing repo can adopt the [simple architecture defaults](templates/references/simple-architecture.md) directly. Condense the opening rules, **Before implementation**, and **Where code goes** into your existing always-on instructions. Keep the remaining guidance in existing implementation and review docs and link to it for structural changes. No reinstall is needed. For a versioned template update, run update mode against the release tag you want to adopt.
 
 ```bash
 node scripts/harness-bootstrap-plan.mjs --repo /absolute/path/to/target-repo --mode update --target-version v0.1.0

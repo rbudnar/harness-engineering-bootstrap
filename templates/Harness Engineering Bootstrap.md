@@ -238,6 +238,7 @@ Example task router:
 Include:
 
 - Module or package boundaries
+- The owning module for each domain's rules and authoritative data
 - Allowed dependency directions
 - Data flow and request flow
 - Key abstractions and where they live
@@ -889,6 +890,7 @@ Include:
 - Exact install, run, test, and quality-gate commands
 - Non-obvious constraints agents routinely get wrong
 - Context routing table: "If working on X, read Y first"
+- Condense the opening rules, **Before implementation**, and **Where code goes** from [Simple architecture](references/simple-architecture.md) into a short always-on default. State the ordinary path, find the owner of each changed rule and fact, and check the smallest complete design with a real example before implementing. Keep rules and data with their domain owner and use that owner's supported operations from other modules. Keep **Complexity budget** and **Review** in the repo's task-routed guidance for structural changes.
 - Missing-context rule
 - Provider-memory precedence rule
 - Harness self-growth trigger rules
@@ -1335,15 +1337,9 @@ Support `--fix` when the repo has reliable auto-fixers.
 
 ### Architecture Enforcement
 
-Use the right tool for the stack:
+For structural changes, use the [complexity budget](references/simple-architecture.md#complexity-budget) in the existing task summary. Name the owner and the structural additions and removals. For additions, explain which requirement the simpler design would fail. In [review](references/simple-architecture.md#review), check the budget against the diff and identify what can be removed while preserving supported behavior.
 
-- Python: `import-linter`, Ruff custom rules, or AST scripts
-- TypeScript/JavaScript: ESLint import rules or dependency-cruiser
-- Go: package boundary tests or static analysis
-- .NET: architecture tests or Roslyn analyzers
-- Polyglot/monorepo: custom structural scripts
-
-The contract must match the real architecture. Do not invent ideal boundaries the current code cannot pass without a migration plan.
+Use existing import rules or architecture tests where the current boundary is precise enough to check mechanically.
 
 ### Baseline ADRs
 

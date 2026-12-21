@@ -57,6 +57,31 @@ test('surveys a small JavaScript repo and renders the review-ready plan contract
   assert(plan.rejectedModules.some((module) => module.id === 'pr-workflow-metrics'));
 });
 
+test('recommends the simple architecture defaults for bootstraps only', () => {
+  const tempRoot = mkdtempSync(resolve(tmpdir(), 'heb-architecture-guidance-'));
+  try {
+    writeFileSync(resolve(tempRoot, 'CLAUDE.md'), '# Provider Instructions\n');
+    const renderPlan = (options) => renderMarkdownPlan(buildBootstrapPlan(surveyRepository(tempRoot), { date: '2026-12-20', ...options }));
+
+    const withoutArchitecture = renderPlan();
+    assert.match(withoutArchitecture, /architecture note[^\n]*domain owners/);
+    assert.match(withoutArchitecture, /\[simple architecture defaults\]\(https:\/\/[^)]+\/templates\/references\/simple-architecture\.md\)/);
+    assert.match(withoutArchitecture, /Before implementation[^\n]*Where code goes[^\n]*`AGENTS\.md`/);
+
+    writeFileSync(resolve(tempRoot, 'architecture.md'), '# Existing Architecture\n');
+    writeFileSync(resolve(tempRoot, 'AGENTS.md'), '# Agent Instructions\n');
+    const withArchitecture = renderPlan();
+    assert.match(withArchitecture, /existing architecture document[^\n]*domain owners/);
+    assert.match(withArchitecture, /simple architecture defaults[^\n]*`AGENTS\.md`/i);
+
+    const update = renderPlan({ mode: 'update', targetVersion: 'v0.1.0' });
+    assert.match(update, /Target version: `v0\.1\.0`/);
+    assert.doesNotMatch(update, /domain owners|simple architecture defaults/i);
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
 test('uses actual docs README casing in activation and task-router evidence', () => {
   const tempRoot = mkdtempSync(resolve(tmpdir(), 'heb-docs-readme-casing-'));
   try {
