@@ -510,6 +510,7 @@ export function validateResultsFile({ manifestPath, outPath, artifactsDir = null
     }
   });
   if (errors.length) throw new Error(`Invalid benchmark result file:\n- ${errors.join('\n- ')}`);
+  if (!rows.length) throw new Error(`No result rows in ${outPath}; nothing was validated.`);
   return { rows: rows.length };
 }
 

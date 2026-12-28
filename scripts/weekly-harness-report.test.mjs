@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isAbsolute } from 'node:path';
-import { buildReport, defaultCheckSpecs, defaultOutputDir, renderMarkdown, runCheck } from './weekly-harness-report.mjs';
+import { readdirSync } from 'node:fs';
+import { isAbsolute, resolve } from 'node:path';
+import { buildReport, defaultCheckSpecs, defaultOutputDir, renderMarkdown, repoRoot, runCheck } from './weekly-harness-report.mjs';
 
 test('clean checks produce a non-problem report', () => {
   const report = buildReport({
@@ -131,8 +132,12 @@ test('default output stays in repo only for GitHub Actions artifacts', () => {
   assert(!localOutput.endsWith('.harness'));
 });
 
-test('weekly report includes benchmark runner validation', () => {
-  assert(defaultCheckSpecs.some((checkSpec) => checkSpec.id === 'benchmark-runner-tests'));
+test('weekly report runs every script test file', () => {
+  const testFiles = readdirSync(resolve(repoRoot, 'scripts')).filter((file) => file.endsWith('.test.mjs'));
+  assert(testFiles.includes('benchmark-runner.test.mjs'));
+  for (const file of testFiles) {
+    assert(defaultCheckSpecs.some((checkSpec) => checkSpec.command.includes(`scripts/${file}`)), `${file} is not run`);
+  }
 });
 
 function check(options = {}) {

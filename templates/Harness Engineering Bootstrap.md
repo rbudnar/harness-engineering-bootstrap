@@ -1333,6 +1333,8 @@ It should include, as applicable:
 - Harness validation
 - Contract validation when data/repo contracts exist
 
+Make the gate fail when a test command selects zero tests. Keep the runner's own failure on and remove flags such as `--passWithNoTests`; where the runner exits `0` on an empty selection, as newer `node --test` does for a pattern that matches no file, make the gate check that matching test files exist. Select test files by pattern or folder, not a hand-kept list that a new file can miss.
+
 Support `--fix` when the repo has reliable auto-fixers.
 
 ### Architecture Enforcement

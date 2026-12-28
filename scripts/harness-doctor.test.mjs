@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
@@ -1178,6 +1178,14 @@ test('reports broken link lines correctly in CRLF markdown files', () => {
     assert.equal(warning?.line, 4);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('CLI rejects a --repo that is not a directory with one sentence', () => {
+  for (const repo of [resolve(testDir, 'no-such-directory'), doctorScript]) {
+    const result = spawnSync(process.execPath, [doctorScript, '--repo', repo], { encoding: 'utf8' });
+    assert.equal(result.status, 2);
+    assert.equal(result.stderr.trim(), `--repo is not an existing directory: ${repo}`);
   }
 });
 

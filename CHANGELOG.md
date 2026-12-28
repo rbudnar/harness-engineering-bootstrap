@@ -14,6 +14,9 @@ Released HEB sections use `## vX.Y.Z - YYYY-MM-DD`; see `docs/releases.md` for t
 
 ### Validation
 
+- CI and the weekly report now run every `scripts/*.test.mjs` file instead of a hand-kept list, and the template's quality gate must fail on zero selected tests.
+- `benchmark-runner.mjs validate-results` fails on a file without rows, and `harness-doctor.mjs` rejects a `--repo` that is not a directory with one sentence.
+
 ### Rollback
 
 ## v0.4.0 - 2026-12-21
