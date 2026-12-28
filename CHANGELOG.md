@@ -8,7 +8,11 @@ Released HEB sections use `## vX.Y.Z - YYYY-MM-DD`; see `docs/releases.md` for t
 
 ### Template Changes
 
+- Define what counts as proof in `docs/testing.md`: assert known contents, never pass on zero inspected items, and report an improvement only when it exceeds measured noise.
+
 ### Planner And Metadata
+
+- Harness doctor warns with `nothing-audited` instead of printing OK when it finds no files to check.
 
 ### Migration
 
