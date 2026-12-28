@@ -162,7 +162,7 @@ test('harness contract owns Inbox wiring while allowing only the weekly-report s
   const templateFitness = read('scripts/template-fitness.mjs');
   const weeklyReport = read('.github/workflows/weekly-harness-report.yml');
 
-  assertIncludes(templateFitnessWorkflow, 'node --test scripts/pr-agent-inbox-event-driven-contract.test.mjs');
+  assertIncludes(templateFitnessWorkflow, 'node --test scripts/*.test.mjs');
   assertIncludes(templateFitness, '.github/workflows/pr-agent-inbox.yml');
   assertIncludes(templateFitness, '.github/workflows/pr-agent-inbox-signal.yml');
   assertIncludes(templateFitness, 'docs/repo-contracts/github-pr-agent-inbox.md');

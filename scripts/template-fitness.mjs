@@ -769,9 +769,7 @@ function checkReleasePolicy() {
   const stableReleaseWorkflow = read('.github/workflows/stable-release.yml');
   const templateFitnessWorkflow = read('.github/workflows/template-fitness.yml');
   const templateFitnessWorkflowAnchors = [
-    'node --test scripts/benchmark-runner.test.mjs',
-    'node --test scripts/harness-doctor.test.mjs',
-    'node --test scripts/weekly-harness-report.test.mjs',
+    'run: node --test scripts/*.test.mjs',
     'node scripts/harness-doctor.mjs',
   ];
   for (const text of templateFitnessWorkflowAnchors) {

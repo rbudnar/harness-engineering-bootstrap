@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,54 +9,7 @@ const currentScript = fileURLToPath(import.meta.url);
 export const repoRoot = resolve(dirname(currentScript), '..');
 
 export const defaultCheckSpecs = [
-  {
-    id: 'benchmark-runner-tests',
-    name: 'Benchmark runner tests',
-    command: [process.execPath, '--test', 'scripts/benchmark-runner.test.mjs'],
-    display: 'node --test scripts/benchmark-runner.test.mjs',
-  },
-  {
-    id: 'bootstrap-planner-tests',
-    name: 'Bootstrap planner tests',
-    command: [process.execPath, '--test', 'scripts/harness-bootstrap-plan.test.mjs'],
-    display: 'node --test scripts/harness-bootstrap-plan.test.mjs',
-  },
-  {
-    id: 'harness-doctor-tests',
-    name: 'Harness doctor tests',
-    command: [process.execPath, '--test', 'scripts/harness-doctor.test.mjs'],
-    display: 'node --test scripts/harness-doctor.test.mjs',
-  },
-  {
-    id: 'package-entrypoint-tests',
-    name: 'Package entrypoint tests',
-    command: [process.execPath, '--test', 'scripts/package-entrypoint.test.mjs'],
-    display: 'node --test scripts/package-entrypoint.test.mjs',
-  },
-  {
-    id: 'pr-agent-inbox-tests',
-    name: 'PR agent inbox tests',
-    command: [process.execPath, '--test', 'scripts/pr-agent-inbox.test.mjs'],
-    display: 'node --test scripts/pr-agent-inbox.test.mjs',
-  },
-  {
-    id: 'release-prep-tests',
-    name: 'Release preparation tests',
-    command: [process.execPath, '--test', 'scripts/prepare-stable-release.test.mjs'],
-    display: 'node --test scripts/prepare-stable-release.test.mjs',
-  },
-  {
-    id: 'scout-ledger-index-tests',
-    name: 'Scout ledger index tests',
-    command: [process.execPath, '--test', 'scripts/scout-ledger-index.test.mjs'],
-    display: 'node --test scripts/scout-ledger-index.test.mjs',
-  },
-  {
-    id: 'weekly-harness-report-tests',
-    name: 'Weekly harness report tests',
-    command: [process.execPath, '--test', 'scripts/weekly-harness-report.test.mjs'],
-    display: 'node --test scripts/weekly-harness-report.test.mjs',
-  },
+  ...scriptTestSpecs(),
   {
     id: 'template-fitness',
     name: 'Template fitness',
@@ -71,6 +24,21 @@ export const defaultCheckSpecs = [
     parseDoctor: true,
   },
 ];
+
+function scriptTestSpecs() {
+  return readdirSync(resolve(repoRoot, 'scripts'))
+    .filter((file) => file.endsWith('.test.mjs'))
+    .sort()
+    .map((file) => {
+      const name = file.slice(0, -'.test.mjs'.length);
+      return {
+        id: `${name}-tests`,
+        name: `${name} tests`,
+        command: [process.execPath, '--test', `scripts/${file}`],
+        display: `node --test scripts/${file}`,
+      };
+    });
+}
 
 export function parseArgs(argv = process.argv.slice(2)) {
   const options = {

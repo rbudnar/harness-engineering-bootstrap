@@ -55,6 +55,18 @@ test('validates the first benchmark pilot manifest and raw results', () => {
   }), { rows: 24 });
 });
 
+test('validate-results rejects a result file without rows', () => {
+  const root = mkdtempSync(resolve(tmpdir(), 'heb-empty-results-'));
+  const outPath = resolve(root, 'results.jsonl');
+  writeFileSync(outPath, '\n');
+
+  try {
+    assert.throws(() => validateResultsFile({ manifestPath, outPath }), /nothing was validated/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('summarizes the first benchmark pilot result rows used by the report', () => {
   const rows = readFileSync(pilotResultsPath, 'utf8')
     .trim()

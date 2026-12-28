@@ -136,6 +136,12 @@ function main() {
     return;
   }
 
+  if (!statSync(options.repo, { throwIfNoEntry: false })?.isDirectory()) {
+    console.error(`--repo is not an existing directory: ${options.repo}`);
+    process.exitCode = 2;
+    return;
+  }
+
   const report = runDoctor(options);
   if (options.json) {
     console.log(JSON.stringify(report, null, 2));

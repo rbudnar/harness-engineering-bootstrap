@@ -5205,7 +5205,7 @@ test('the current template repository is a supported survey target', () => {
 
   assert.equal(survey.versionState.installedVersion, currentVersion);
   assert(survey.harnessControls.includes('scripts/template-fitness.mjs'));
-  assert(survey.commands.some((command) => command.command === 'node --test scripts/harness-bootstrap-plan.test.mjs'));
+  assert(survey.commands.some((command) => command.command === 'node --test scripts/*.test.mjs'));
   assert(validationStepsText(plan).includes('node scripts/template-fitness.mjs'));
   assert(validationStepsText(plan).includes('--date 2026-05-28'));
   assert.equal(plan.requiredCore.find((item) => item.id === 'quality-gate').status, 'present');
