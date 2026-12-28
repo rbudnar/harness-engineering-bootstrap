@@ -8,6 +8,20 @@ Released HEB sections use `## vX.Y.Z - YYYY-MM-DD`; see `docs/releases.md` for t
 
 ### Template Changes
 
+### Planner And Metadata
+
+### Migration
+
+### Validation
+
+### Rollback
+
+## v0.5.0 - 2026-12-28
+
+### Summary
+
+### Template Changes
+
 - Define what counts as proof in `docs/testing.md`: assert known contents, never pass on zero inspected items, and report an improvement only when it exceeds measured noise.
 
 ### Planner And Metadata
