@@ -1103,7 +1103,19 @@ test('keeps empty git repositories on the filtered git file list', () => {
     execFileSync('git', ['-C', root, 'init', '-q']);
 
     const report = runDoctor({ repo: root, date: '2026-06-10' });
-    assert.equal(report.summary.warningCount, 0);
+    assert(!report.warnings.some((warning) => warning.path === 'scratch-report.md'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('warns instead of reporting OK when the audit finds no files to check', () => {
+  const root = makeRepo({ 'src/index.js': 'export {};\n' });
+
+  try {
+    const report = runDoctor({ repo: root, date: '2026-06-10' });
+    assert.deepEqual(report.warnings.map((warning) => warning.code), ['nothing-audited']);
+    assert.equal(renderTextReport(report).includes('OK: no actionable warnings.'), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

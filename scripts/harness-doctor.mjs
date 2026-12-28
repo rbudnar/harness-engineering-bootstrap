@@ -62,6 +62,14 @@ export function runDoctor(options = {}) {
   const warnings = [];
   const observations = [];
 
+  if (!linkFiles.length) {
+    warnings.push({
+      code: 'nothing-audited',
+      path: '.',
+      message: 'no Markdown or always-on instruction files were found, so nothing was checked.',
+      action: 'Check the --repo path, or add the harness files before relying on this audit.',
+    });
+  }
   checkRequiredRoutes({ root, files, warnings, observations });
   checkDecisionMemory({ root, files, warnings });
   checkMarkdownLinks({ root, markdownFiles: linkFiles, targetSets, warnings });

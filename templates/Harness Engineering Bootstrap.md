@@ -369,6 +369,11 @@ Include:
 - Mocking and fixture boundaries
 - Slow or external tests
 - Current coverage map if useful and mechanically maintainable
+- What counts as proof when an agent checks its own change
+
+A check proves something only if it could have failed. For UI, CLI, and data changes, run the change against a fixture with known contents and assert what appears; a screen that opens or a command that exits `0` can still be empty. Make a check that selected or inspected zero items report that instead of passing. Drop this wording once the repo's own checks enforce it.
+
+When a change claims a speed, cost, or quality improvement, first compare the unchanged version against itself to measure the noise, then run both versions several times, alternating, under the same conditions; five runs each is a reasonable start, and a deterministic count such as bytes or queries needs only one. Report an improvement only when the repeated results do not overlap and the gap exceeds that noise; otherwise report no measurable difference. Show what was completed beside the number, so skipped work cannot look like a gain. Skip this for changes that make no such claim.
 
 For high-risk, reusable, or repeatedly corrected implementation-time decision surfaces, include the model before treating the work as review-ready. A decision surface is code or harness logic that classifies, parses, routes, migrates, authorizes, plans, or decides whether an action is safe. Examples include command classifiers, CI parsers, package-manager wrappers, migration planners, permission gates, resolvers, and release/update planners. For small one-off helpers, a focused local test can be enough. Promote to a compact fixture or regression matrix when the surface is safety-relevant, reused, cross-tool, or has produced same-family review findings; name false-safe and false-blocking outcomes, validate the input families the surface claims to handle, and revisit the matrix if it becomes noisy or no longer covers active behavior.
 

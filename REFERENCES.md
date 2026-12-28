@@ -24,6 +24,7 @@ Source material and related work used while developing the harness engineering b
 - [Nautilus Compass: Black-box Persona Drift Detection for Production LLM Agents](https://arxiv.org/abs/2605.09863)
 - [Agent Harness Engineering](https://addyosmani.com/blog/agent-harness-engineering/)
 - [Harness engineering for coding agent users](https://martinfowler.com/articles/harness-engineering.html)
+- [When agents write the code: Lessons from rebuilding Microsoft Photos](https://commandline.microsoft.com/photos-app-front-end-rebuilt-with-ai-agents/) - known-content checks and noise-aware performance claims.
 - [Stripe's approach with minions](https://stripe.dev/blog/minions-stripes-one-shot-end-to-end-coding-agents-part-2)
 - [Hidden Technical Debt of AI Systems: Agent Harness](https://leehanchung.github.io/blogs/2026/05/08/hidden-technical-debt-agent-harness/)
 - [Thin Harness, Fat Skills](https://github.com/garrytan/gbrain/blob/master/docs/ethos/THIN_HARNESS_FAT_SKILLS.md)
