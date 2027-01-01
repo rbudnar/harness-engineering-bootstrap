@@ -23,7 +23,7 @@ function folder(file) {
 }
 
 function testOnlyFolder(file) {
-  return folder(file).split('/').some((part) => /^(?:test|tests|__tests__|spec)$/i.test(part));
+  return folder(file).split('/').some((part) => /^(?:tests?|__tests__|specs?|e2e)$/i.test(part) || /[a-z]Tests?$/.test(part));
 }
 
 function repoPath(value) {

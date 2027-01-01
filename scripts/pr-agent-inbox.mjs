@@ -518,7 +518,7 @@ function fetchRuleScope(repo, { baseRefOid: base, headRefOid: head } = {}) {
     }
     return { needed: ruleReviewNeeded(repoRoot, base, head) };
   } catch {
-    return { error: 'Waiting: rule lookup unavailable, invalid or over its read limit' };
+    return { error: 'Waiting: rule lookup failed. Run it on this head for the file and line' };
   }
 }
 

@@ -155,6 +155,7 @@ test('lookup rejects a RULE without COVERS in test-only folders with add COVERS:
     ['tests/test_billing.py', '# RULE: Python billing rule.\n'],
     ['src/__tests__/billing.test.js', '// RULE: JS billing rule.\n'],
     ['spec/billing_spec.rb', '# RULE: Ruby billing rule.\n'],
+    ['app/src/androidTest/RetryTest.kt', '// RULE: Android retry limit.\n'],
   ]) {
     mkdirSync(join(cwd, file, '..'), { recursive: true });
     writeFileSync(join(cwd, file), content);
@@ -168,6 +169,7 @@ test('lookup rejects a RULE without COVERS in test-only folders with add COVERS:
     'tests/test_billing.py',
     'src/__tests__/billing.test.js',
     'spec/billing_spec.rb',
+    'app/src/androidTest/RetryTest.kt',
   ]) {
     assert.match(result.stderr, new RegExp(`${file.replaceAll('.', '\\.')}:1.*add COVERS:`));
   }
