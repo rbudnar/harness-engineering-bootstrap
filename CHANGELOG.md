@@ -8,6 +8,20 @@ Released HEB sections use `## vX.Y.Z - YYYY-MM-DD`; see `docs/releases.md` for t
 
 ### Template Changes
 
+### Planner And Metadata
+
+### Migration
+
+### Validation
+
+### Rollback
+
+## v0.6.0 - 2027-01-01
+
+### Summary
+
+### Template Changes
+
 - Put testable rules in their checks and route judgment rules by path. Accept exact-head hosted or human rule review, with report-only rule state for repositories without an independent reviewer.
 
 ### Planner And Metadata
