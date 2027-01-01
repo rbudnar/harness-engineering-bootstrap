@@ -482,7 +482,7 @@ export function requiredCheckNames(ask, branch) {
 function askGitHub(root, path) {
   const url = `repos/${process.env.GITHUB_REPOSITORY || '{owner}/{repo}'}/${path}`;
   const { status, stdout, stderr, error } = spawnSync('gh', ['api', url], { cwd: root, encoding: 'utf8', timeout: 20_000 });
-  if (status !== 0) throw new Error(`Could not ask GitHub for the required checks. This is not a breach; run it again. ${stderr || error?.message || ''}`.trim());
+  if (status !== 0) throw new Error(`Could not ask GitHub for ${url}. This is not a breach; run it again. ${stderr || error?.message || ''}`.trim());
   return JSON.parse(stdout);
 }
 

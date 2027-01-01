@@ -1350,6 +1350,7 @@ test('decision gate passes checked and review-only decisions in both layouts', (
       + '\n\n## D-2 Tone\n\n**Guard**: review only: tone needs a reader; compare with the style examples\n',
     'docs/adr/INDEX.md': '# Index\n',
     'docs/adr/003-old-cache.md': '---\nstatus: superseded\n---\n\n# Old cache\n',
+    'README.md': 'A dead link outside the index is not for this gate: [x](missing.md)\n',
   });
 
   const { status, output } = decisionGate(root);
@@ -1672,10 +1673,10 @@ test('decision gate stops when it cannot compare with the base', (t) => {
 
   const offline = spawnSync(process.execPath, [doctorScript, '--repo', root, '--decision-gate', 'base', '--required-on', 'base'], {
     encoding: 'utf8',
-    env: { ...process.env, GH_HOST: 'github.invalid', GH_ENTERPRISE_TOKEN: 'none' },
+    env: { ...process.env, GH_HOST: 'github.invalid', GH_ENTERPRISE_TOKEN: 'none', GITHUB_REPOSITORY: 'upstream/project' },
   });
   assert.equal(offline.status, 2, offline.stdout + offline.stderr);
-  assert.match(offline.stderr, /Could not ask GitHub.*not a breach.*again/);
+  assert.match(offline.stderr, /Could not ask GitHub for repos\/upstream\/project\/rules\/branches\/base.*not a breach.*again/);
 
   const omitted = spawnSync(process.execPath, [doctorScript, '--repo', root, '--decision-gate'], { encoding: 'utf8' });
   assert.equal(omitted.status, 2);
