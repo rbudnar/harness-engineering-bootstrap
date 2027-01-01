@@ -57,6 +57,17 @@ test('surveys a small JavaScript repo and renders the review-ready plan contract
   assert(plan.rejectedModules.some((module) => module.id === 'pr-workflow-metrics'));
 });
 
+test('tells new and existing repositories to guard their decisions with a required gate', (t) => {
+  const root = mkdtempSync(resolve(tmpdir(), 'heb-decisions-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const decisionAction = () => buildBootstrapPlan(surveyRepository(root)).requiredCore.find((item) => item.id === 'decision-memory').action;
+
+  assert.match(decisionAction(), /Add docs\/decisions\.md.*--decision-gate <base ref> --required-on <branch>/);
+  mkdirSync(resolve(root, 'docs'));
+  writeFileSync(resolve(root, 'docs/decisions.md'), '# Decisions\n');
+  assert.match(decisionAction(), /Keep active decisions routable.*--decision-gate <base ref> --required-on <branch>/);
+});
+
 test('recommends the simple architecture defaults for bootstraps only', () => {
   const tempRoot = mkdtempSync(resolve(tmpdir(), 'heb-architecture-guidance-'));
   try {

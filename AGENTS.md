@@ -6,6 +6,7 @@ This repo maintains the Harness Engineering Bootstrap template. Dogfood it as an
 
 - Start with `README.md` for the repo map.
 - Read `docs/dogfooding.md` before accepting automated harness suggestions.
+- Search `docs/decisions.md` before changing always-on guidance, the planner or a check.
 - Open `docs/repo-contracts/INDEX.md` only when changing automation that depends on external repository, service, or API semantics.
 - Open `templates/Harness Engineering Bootstrap.md` only when editing or reviewing the template.
 
@@ -18,6 +19,7 @@ This repo maintains the Harness Engineering Bootstrap template. Dogfood it as an
 - Template rule changes must update `docs/dogfooding.md` or `scripts/template-fitness.mjs` in the same PR when the new rule changes how this repo should dogfood the template.
 - Reject additions that merely make the template more comprehensive without improving routing, enforcement, or context economy.
 - Update `CHANGELOG.md` for user-facing template changes.
+- Do not remove, bypass or add a fallback around a check, boundary or other guard while the cause of the failure is unknown. Loosening a decision or its guard needs the owner's words.
 
 ## Checks
 

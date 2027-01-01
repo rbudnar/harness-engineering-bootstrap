@@ -111,6 +111,9 @@ that fails. Group additions that have the same justification.
 
 Remove additions without a present justification.
 Preserve required protections and supported behavior.
+A fix may remove, bypass or add a fallback around a mechanism
+only when the cause of the failure is known.
+Otherwise stop and bring the owner the evidence.
 Do not invent extra consumers to justify an abstraction.
 
 ### Review
@@ -118,6 +121,8 @@ Do not invent extra consumers to justify an abstraction.
 Trace one ordinary operation through the changed code.
 Find the owner of each changed decision.
 Check the complexity budget against the actual diff.
+For each removal, bypass or fallback in a fix, find the proven cause
+and the decision that covers the mechanism. Reject the fix without them.
 
 Choose the most costly addition.
 Describe the smaller design that would remove it.

@@ -6,15 +6,33 @@ Released HEB sections use `## vX.Y.Z - YYYY-MM-DD`; see `docs/releases.md` for t
 
 ### Summary
 
+- Every active decision now says what stops a violation, and a blocking gate checks that.
+
 ### Template Changes
+
+- Decision records get a `Guard:` line: a named check that blocks merge or release and was seen failing, `review only` with a reason, or `open` with an issue. Loosening a guard needs the owner's quoted words. This replaces the optional "Review rules" field.
+- Architecture Enforcement now has a table: kind of rule, sensor that works, where it blocks, bad case, blind spot. It also names three holes that leave every check green.
+- A fix that removes, bypasses or adds a fallback around a structural mechanism without a known cause is rejected, in the always-on rules, the review rules and the simple architecture reference.
 
 ### Planner And Metadata
 
+- `harness-doctor.mjs --decision-gate <base ref>` exits 1 on an active decision without a valid guard, and `--required-on <branch>` also asks GitHub whether the named statuses are required. The audit mode still exits 0.
+- The doctor now recognizes decision files named by number only, such as `001-title.md`, and log headings without a colon, such as `## D-1 Title`. It skipped both without a word.
+- Bootstrap plans name the decision gate under decision memory.
+
 ### Migration
+
+- Copy the new doctor, run the decision gate once, and put the IDs it prints into `docs/decision-guard-debt.json`. Add the gate to the quality gate with full Git history, and make that status required on the host. From then on a new or changed decision needs its own guard, and the list only gets shorter.
+- Retire overtaken decisions first, so nobody builds a check for them.
 
 ### Validation
 
+- `node --test scripts/harness-doctor.test.mjs` covers adoption by an old repository, missing and commented-out checks, reasons, owner approval and the shrinking list.
+- This repository runs the gate on its own `docs/decisions.md`.
+
 ### Rollback
+
+- Remove the gate step and `docs/decision-guard-debt.json`. The `Guard:` lines are plain text and can stay.
 
 ## v0.5.0 - 2026-12-28
 

@@ -9,9 +9,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
       - run: node --test scripts/*.test.mjs
       - run: node scripts/template-fitness.mjs
       - run: node scripts/harness-doctor.mjs
+      - run: node scripts/harness-doctor.mjs --decision-gate origin/main --required-on main
+        env:
+          GH_TOKEN: ${{ github.token }}

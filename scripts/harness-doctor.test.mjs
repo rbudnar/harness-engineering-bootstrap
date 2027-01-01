@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { renderTextReport, runDoctor } from './harness-doctor.mjs';
+import { renderTextReport, requiredCheckNames, runDecisionGate, runDoctor } from './harness-doctor.mjs';
 
 const testDir = dirname(fileURLToPath(import.meta.url));
 const doctorScript = resolve(testDir, 'harness-doctor.mjs');
@@ -1322,6 +1322,325 @@ test('decision memory compares exact IDs across both split directories and the s
   ]);
   assert.ok(warnings.every(({ message }) => message.includes('docs/adr/' + first)));
 });
+
+test('warns about a repeated ID in split decisions that are named by number only', (t) => {
+  const record = readFileSync(resolve(decisionFixtures, 'split-record.md'), 'utf8');
+  const root = makeRepo({
+    'docs/adr/INDEX.md': '# Index\n\n- [A](001-blue.md)\n- [B](001-green.md)\n- [C](2026-01-02-red.md)\n- [D](2026-03-04-grey.md)\n',
+    'docs/adr/001-blue.md': record,
+    'docs/adr/001-green.md': record,
+    'docs/adr/2026-01-02-red.md': record,
+    'docs/adr/2026-03-04-grey.md': record,
+  });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  assert.deepEqual(readDoctorJson(root).warnings.map(({ code, path }) => ({ code, path })), [
+    { code: 'duplicate-decision-id', path: 'docs/adr/001-green.md' },
+  ]);
+});
+
+const ciFile = 'jobs:\n  test:\n    steps:\n      - run: node --test checks/*.test.mjs\n      # - run: node checks/retired.mjs\n';
+const workerTest = "test('rejects a query outside the worker', () => {});\n";
+const workerGuard = 'Guard: `checks/worker.test.mjs#rejects a query outside the worker` runs as `node --test checks/*.test.mjs` in `ci.yml`, blocks merge as `test`; seen failing on a query opened outside the worker';
+const debtFile = 'docs/decision-guard-debt.json';
+
+test('decision gate passes checked and review-only decisions in both layouts', (t) => {
+  const root = makeGateRepo(t, {
+    'docs/decisions.md': '# Decisions\n\n## D-1: Worker\n\n- **Guard:** ' + workerGuard.slice('Guard: '.length).replace('; seen', ';\n  seen')
+      + '\n\n## D-2 Tone\n\n**Guard**: review only: tone needs a reader; compare with the style examples\n',
+    'docs/adr/INDEX.md': '# Index\n',
+    'docs/adr/003-old-cache.md': '---\nstatus: superseded\n---\n\n# Old cache\n',
+  });
+
+  const { status, output } = decisionGate(root);
+  assert.equal(status, 0, output);
+  assert.match(output, /2 active decisions: 1 with a check, 1 review only, 0 unguarded/);
+});
+
+for (const [description, guard, expected] of [
+  ['no guard', 'Nothing said.', /D-1 has no Guard line/],
+  ['a guard only inside an example', '```markdown\n' + workerGuard + '\n```', /D-1 has no Guard line/],
+  ['a check file that does not exist', workerGuard.replace('worker.test.mjs', 'missing.test.mjs'), /checks\/missing\.test\.mjs is not a tracked file/],
+  ['a test name that is not in the check file', workerGuard.replace('rejects a', 'accepts a'), /does not contain "accepts a query outside the worker"/],
+  ['a gate file that does not exist', workerGuard.replace('ci.yml', 'other.yml'), /other\.yml is not a tracked file/],
+  ['a command the gate file does not run', workerGuard.replace('`node --test checks/*.test.mjs`', '`node checks/worker.mjs`'), /ci\.yml does not run "node checks\/worker\.mjs"/],
+  ['a command that is commented out', workerGuard.replace('`node --test checks/*.test.mjs`', '`node checks/retired.mjs`'), /ci\.yml does not run "node checks\/retired\.mjs"/],
+  ['a document named as the check', workerGuard.replace(/`checks[^`]*`/, '`README.md`'), /README\.md is a document/],
+  ['a check without the bad case it failed on', workerGuard.replace(/seen failing on .*/, 'seen failing on TBD'), /D-1 .*bad case/],
+  ['a check that does not say what it blocks', workerGuard.replace(', blocks merge as `test`', ''), /D-1 .*not in a known form/],
+  ['free text', 'Guard: we have tests for this', /D-1 .*not in a known form/],
+  ['review only without a reason', 'Guard: review only', /D-1 .*without a reason/],
+  ['review only without a reason above another field', 'Guard: review only\nConsequences: slower reads', /D-1 .*without a reason/],
+  ['review only with a placeholder', 'Guard: review only: <reason>', /D-1 .*without a reason/],
+  ['review only because a test is work', 'Guard: review only: too hard to test.', /D-1 .*without a reason/],
+  ['a guard that is still open and no owner approval', 'Guard: open: second platform, issue 7', /D-1 .*Owner approval/],
+]) {
+  test('decision gate blocks a new decision with ' + description, (t) => {
+    const root = makeGateRepo(t, {});
+    write('docs/decisions.md', '# Decisions\n\n## D-1: Worker\n\n' + guard + '\n', root);
+
+    const { status, output } = decisionGate(root);
+    assert.equal(status, 1, output);
+    assert.match(output, expected);
+  });
+}
+
+test('decision gate blocks when the named check is deleted later', (t) => {
+  const root = makeGateRepo(t, { 'docs/decisions.md': '# Decisions\n\n## D-1: Worker\n\n' + workerGuard + '\n' });
+  rmSync(resolve(root, 'checks/worker.test.mjs'));
+
+  const { status, output } = decisionGate(root);
+  assert.equal(status, 1);
+  assert.match(output, /checks\/worker\.test\.mjs is not a tracked file/);
+});
+
+test('decision gate lets an old repository adopt it with a list of its unguarded decisions', (t) => {
+  const root = makeOldRepo(t);
+
+  const before = decisionGate(root);
+  assert.equal(before.status, 1);
+  assert.match(before.output, /docs\/decision-guard-debt\.json with \["001","002","003"\]/);
+
+  write(debtFile, '["001","002","003"]\n', root);
+  const after = decisionGate(root);
+  assert.equal(after.status, 0, after.output);
+  assert.match(after.output, /3 active decisions: 0 with a check, 0 review only, 3 unguarded \(001, 002, 003\)/);
+});
+
+test('decision gate does not let the adoption list take a decision from the same change', (t) => {
+  const root = makeOldRepo(t);
+  write('docs/adr/004-new.md', activeRecord('New'), root);
+  write(debtFile, '["001","002","003","004"]\n', root);
+
+  const { status, output } = decisionGate(root);
+  assert.equal(status, 1);
+  assert.match(output, /004 is new or changed/);
+  assert.doesNotMatch(output, /00[123] is new or changed/);
+});
+
+test('decision gate keeps a listed decision on the list when only its review date or line endings change', (t) => {
+  const root = makeOldRepo(t, '["001","002","003"]\n');
+  write('docs/adr/001-rule.md', '---\r\nlast_reviewed: 2026-06-01\r\nstatus: active\r\n---\r\n\r\n# Rule 001\r\n', root);
+
+  const { status, output } = decisionGate(root);
+  assert.equal(status, 0, output);
+});
+
+test('decision gate takes a listed decision off the list once its text changes', (t) => {
+  const root = makeOldRepo(t, '["001","002","003"]\n');
+  write('docs/adr/001-rule.md', activeRecord('Rule 001') + '\nExcept on one platform.\n', root);
+
+  const { status, output } = decisionGate(root);
+  assert.equal(status, 1);
+  assert.match(output, /001 is new or changed/);
+});
+
+test('decision gate does not let a guarded decision return to the list', (t) => {
+  const root = makeOldRepo(t, null, { 'docs/adr/003-rule.md': activeRecord('Rule 003') + '\n' + workerGuard + '\n' });
+  write('docs/adr/003-rule.md', activeRecord('Rule 003'), root);
+  write(debtFile, '["001","002","003"]\n', root);
+
+  const { status, output } = decisionGate(root);
+  assert.equal(status, 1);
+  assert.match(output, /003 is new or changed/);
+});
+
+test('decision gate does not let an unguarded decision that was missing from the list join it later', (t) => {
+  const root = makeOldRepo(t, '["001","002"]\n');
+  write(debtFile, '["001","002","003"]\n', root);
+
+  const { status, output } = decisionGate(root);
+  assert.equal(status, 1);
+  assert.match(output, /003 is new or changed/);
+});
+
+test('decision gate makes the list shorter when a listed decision gets its guard', (t) => {
+  const root = makeOldRepo(t, '["001","002","003"]\n');
+  write('docs/adr/001-rule.md', activeRecord('Rule 001') + '\n' + workerGuard + '\n', root);
+  const stale = decisionGate(root);
+  assert.equal(stale.status, 1);
+  assert.match(stale.output, /remove 001 from docs\/decision-guard-debt\.json/i);
+
+  write(debtFile, '["002","003"]\n', root);
+  const shorter = decisionGate(root);
+  assert.equal(shorter.status, 0, shorter.output);
+});
+
+test('decision gate takes a retired decision off the list', (t) => {
+  const root = makeOldRepo(t, '["001","002","003"]\n');
+  write('docs/adr/001-rule.md', '---\nstatus: deprecated\n---\n\n# Rule 001\n\nOwner approval: 2026-06-02, review thread: "drop it"\n', root);
+  const stale = decisionGate(root);
+  assert.equal(stale.status, 1);
+  assert.match(stale.output, /001 is not an active decision: remove 001/);
+
+  write(debtFile, '["002","003"]\n', root);
+  const { status, output } = decisionGate(root);
+  assert.equal(status, 0, output);
+});
+
+test('decision gate rejects a list it cannot read', (t) => {
+  const root = makeOldRepo(t);
+  write(debtFile, '{"001": true}\n', root);
+
+  const { status, output } = decisionGate(root);
+  assert.equal(status, 1);
+  assert.match(output, /must be a JSON array of decision IDs/);
+});
+
+const reviewGuard = 'Guard: review only: a person must judge the wording';
+const openGuard = 'Guard: open: second platform, issue 7';
+const firstApproval = 'Owner approval: 2026-01-01, planning call: "use the worker"';
+for (const [description, before, after] of [
+  ['its check is swapped for review', workerGuard, reviewGuard],
+  ['it is retired', workerGuard, workerGuard + '\n\nStatus: deprecated'],
+  ['a finished part is reopened', workerGuard, workerGuard + '\n' + openGuard],
+  ['an open part disappears without a check', workerGuard + '\n' + openGuard, workerGuard],
+  ['the line right below its status changes', 'Status: active\nAlways use it.\n\n' + reviewGuard, 'Status: active\nNever use it.\n\n' + reviewGuard],
+  ['its text changes and review is its only guard', reviewGuard, reviewGuard + '\n\nExcept on one platform.'],
+]) {
+  test('decision gate asks for the words of the owner when ' + description, (t) => {
+    const path = 'docs/adr/D-1-worker.md';
+    const root = makeGateRepo(t, { [path]: '# Worker\n\n' + before + '\n\n' + firstApproval + '\n' });
+    const changed = '# Worker\n\n' + after + '\n\n' + firstApproval + '\n';
+
+    write(path, changed, root);
+    const silent = decisionGate(root);
+    assert.equal(silent.status, 1, silent.output);
+    assert.match(silent.output, /D-1 .*Owner approval/);
+
+    write(path, changed + 'Owner approval: agreed with the owner\n', root);
+    assert.equal(decisionGate(root).status, 1, 'an approval without date and quote does not count');
+
+    write(path, changed + 'Owner approval: 2026-06-02, review thread: "yes, do that"\n', root);
+    const approved = decisionGate(root);
+    assert.equal(approved.status, 0, approved.output);
+  });
+}
+
+test('decision gate shows an open part until a check closes it', (t) => {
+  const path = 'docs/adr/D-1-worker.md';
+  const root = makeGateRepo(t, { [path]: '# Worker\n\n' + workerGuard + '\n' + openGuard + '\n' });
+  assert.match(decisionGate(root).output, /Still open: D-1: second platform, issue 7/);
+
+  write(path, '# Worker\n\n' + workerGuard + '\n' + workerGuard + ' on the second platform\n', root);
+  const { status, output } = decisionGate(root);
+  assert.equal(status, 0, output);
+  assert.doesNotMatch(output, /Still open/);
+});
+
+test('decision gate blocks a guard whose status the host does not require', (t) => {
+  const root = makeGateRepo(t, {
+    'docs/adr/D-1-worker.md': workerGuard + '\n',
+    'docs/adr/D-2-speed.md': workerGuard.replace('merge as `test`', 'release') + '\n',
+    'docs/adr/D-3-tone.md': reviewGuard + '\n',
+  });
+  const failures = (...names) => runDecisionGate({ repo: root, base: 'base', requiredChecks: new Set(names) }).failures;
+
+  assert.deepEqual(failures('test', 'lint'), []);
+  const missing = failures('lint');
+  assert.equal(missing.length, 1);
+  assert.match(missing[0], /^D-1 .*does not require the status "test"/);
+  assert.match(decisionGate(root).output, /Not checked: whether the host requires/);
+});
+
+test('reads required checks from rulesets and from branch protection', () => {
+  const answers = {
+    'repos/{owner}/{repo}/rules/branches/release%2F1?per_page=100': [
+      { type: 'deletion' },
+      { type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'test' }, { context: 'lint' }] } },
+    ],
+    'repos/{owner}/{repo}/branches/release%2F1': { protection: { required_status_checks: { contexts: ['secrets'] } } },
+  };
+
+  assert.deepEqual([...requiredCheckNames((path) => answers[path], 'release/1')].sort(), ['lint', 'secrets', 'test']);
+});
+
+test('decision gate blocks a deleted active decision', (t) => {
+  const root = makeGateRepo(t, { 'README.md': '# Project\n', 'docs/adr/D-1-worker.md': workerGuard + '\n', 'docs/adr/D-2-tone.md': reviewGuard + '\n' });
+  rmSync(resolve(root, 'docs/adr/D-1-worker.md'));
+
+  const { status, output } = decisionGate(root);
+  assert.equal(status, 1);
+  assert.match(output, /D-1 was active .*mark it superseded/i);
+});
+
+test('decision gate compares with the branch point, not with later work on the base branch', (t) => {
+  const root = makeOldRepo(t, '["001","002","003"]\n');
+  git(root, 'switch', '-q', '-c', 'feature');
+  git(root, 'switch', '-q', 'base');
+  write('docs/adr/001-rule.md', activeRecord('Rule 001') + '\n' + workerGuard + '\n', root);
+  write(debtFile, '["002","003"]\n', root);
+  commit(root);
+  git(root, 'switch', '-q', 'feature');
+
+  const { status, output } = decisionGate(root);
+  assert.equal(status, 0, output);
+});
+
+for (const [description, files] of [
+  ['a log without recognizable headings', { 'docs/decisions.md': '# Decisions\n\n## We use a worker\n\nAlways.\n' }],
+  ['a folder in a place it does not read', { 'docs/architecture/decisions/0001-worker.md': '# Worker\n' }],
+  ['a folder that holds only an index', { 'docs/adr/INDEX.md': '# Index\n' }],
+]) {
+  test('decision gate fails instead of passing on ' + description, (t) => {
+    const { status, output } = decisionGate(makeGateRepo(t, files));
+    assert.equal(status, 1, output);
+    assert.match(output, /no decision was recognized/i);
+  });
+}
+
+test('decision gate passes a repository without decision memory and says so', (t) => {
+  const { status, output } = decisionGate(makeGateRepo(t, {}));
+  assert.equal(status, 0, output);
+  assert.match(output, /0 active decisions/);
+});
+
+test('decision gate stops when it cannot compare with the base', (t) => {
+  const root = makeGateRepo(t, {});
+  const unknown = decisionGate(root, 'origin/missing');
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.output, /Cannot compare with origin\/missing/);
+
+  const omitted = spawnSync(process.execPath, [doctorScript, '--repo', root, '--decision-gate'], { encoding: 'utf8' });
+  assert.equal(omitted.status, 2);
+});
+
+function activeRecord(title) {
+  return '---\nstatus: active\n---\n\n# ' + title + '\n';
+}
+
+function makeGateRepo(t, files) {
+  const root = makeRepo({ 'README.md': '# Project\n', 'ci.yml': ciFile, 'checks/worker.test.mjs': workerTest, ...files });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  git(root, 'init', '-q', '-b', 'base');
+  commit(root);
+  return root;
+}
+
+function makeOldRepo(t, debt, changedFiles = {}) {
+  return makeGateRepo(t, {
+    'docs/adr/INDEX.md': '# Index\n',
+    'docs/adr/001-rule.md': activeRecord('Rule 001'),
+    'docs/adr/002-rule.md': activeRecord('Rule 002'),
+    'docs/adr/003-rule.md': activeRecord('Rule 003'),
+    ...(debt ? { [debtFile]: debt } : {}),
+    ...changedFiles,
+  });
+}
+
+function commit(root) {
+  git(root, 'add', '-A');
+  git(root, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'change');
+}
+
+function git(root, ...args) {
+  execFileSync('git', ['-C', root, ...args], { stdio: 'pipe' });
+}
+
+function decisionGate(root, base = 'base') {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [doctorScript, '--repo', root, '--decision-gate', base], { encoding: 'utf8' });
+  return { status, output: stdout + stderr };
+}
 
 function decisionLog(index) {
   return readFileSync(resolve(decisionFixtures, 'single-log.md'), 'utf8')

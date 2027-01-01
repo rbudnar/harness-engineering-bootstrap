@@ -47,8 +47,13 @@ const optionalMetadataFields = [
 const statusValues = new Set(['active', 'draft', 'deprecated', 'superseded']);
 const bodyMetadataFields = new Set([...requiredMetadataFields, ...optionalMetadataFields]);
 const decisionIdPattern = /(?:ADR-|D-?)\d+/.source;
-const decisionHeadingPattern = new RegExp('^ {0,3}#{1,6}[ \\t]+((' + decisionIdPattern + ')(?=[ \\t]*(?:[:–—-]|$)).*)');
-const decisionFilenamePattern = new RegExp('^docs/adrs?/(?:[^/]+/)*(' + decisionIdPattern + ')(?:-[^/]+)?\\.[mM][dD]$');
+const decisionHeadingPattern = new RegExp('^ {0,3}#{1,6}[ \\t]+((' + decisionIdPattern + ')(?=[ \\t:–—-]|$).*)');
+const decisionFilenamePattern = /^docs\/adrs?\/(?:[^/]+\/)*((?:ADR-|D-?)?\d+(?!-\d\d-\d\d))(?:-[^/]+)?\.[mM][dD]$/;
+const decisionPlacePattern = /^(?:docs?\/(?:.*\/)?)?(?:adrs?|decisions?)(?:\/.*)?\.md$/i;
+const guardDebtFile = 'docs/decision-guard-debt.json';
+const checkGuardPattern = /^`([^`]+)` runs as `([^`]+)` in `([^`]+)`, blocks (?:merge as `([^`]+)`|release); seen failing on\b:?(.*)$/i;
+const reviewGuardPattern = /^review only\b:?(.*)$/i;
+const openGuardPattern = /^open\b:?\s*(.*)$/i;
 
 export function runDoctor(options = {}) {
   const root = resolve(options.repo ?? process.cwd());
@@ -110,6 +115,14 @@ export function parseArgs(argv = process.argv.slice(2)) {
       index += 1;
       if (!argv[index]) throw new Error('--date requires YYYY-MM-DD');
       options.date = argv[index];
+    } else if (arg === '--decision-gate') {
+      index += 1;
+      if (!argv[index] || argv[index].startsWith('-')) throw new Error('--decision-gate requires a base ref, such as origin/main');
+      options.decisionGate = argv[index];
+    } else if (arg === '--required-on') {
+      index += 1;
+      if (!argv[index] || argv[index].startsWith('-')) throw new Error('--required-on requires a branch name, such as main');
+      options.requiredOn = argv[index];
     } else if (arg === '--help' || arg === '-h') {
       options.help = true;
     } else {
@@ -117,6 +130,7 @@ export function parseArgs(argv = process.argv.slice(2)) {
     }
   }
 
+  if (options.requiredOn && !options.decisionGate) throw new Error('--required-on needs --decision-gate');
   return options;
 }
 
@@ -142,6 +156,19 @@ function main() {
     return;
   }
 
+  if (options.decisionGate) {
+    try {
+      const requiredChecks = options.requiredOn && requiredCheckNames((path) => askGitHub(options.repo, path), options.requiredOn);
+      const result = runDecisionGate({ repo: options.repo, base: options.decisionGate, requiredChecks });
+      console.log(options.json ? JSON.stringify(result, null, 2) : renderDecisionGate(result));
+      process.exitCode = result.failures.length ? 1 : 0;
+    } catch (error) {
+      console.error(error.message);
+      process.exitCode = 2;
+    }
+    return;
+  }
+
   const report = runDoctor(options);
   if (options.json) {
     console.log(JSON.stringify(report, null, 2));
@@ -153,11 +180,14 @@ function main() {
 
 function helpText() {
   return [
-    'Usage: node scripts/harness-doctor.mjs [--repo <path>] [--date YYYY-MM-DD] [--json]',
+    'Usage: node scripts/harness-doctor.mjs [--repo <path>] [--date YYYY-MM-DD] [--json] [--decision-gate <base-ref> [--required-on <branch>]]',
     '',
     'Warning-mode audit for load-bearing harness memory surfaces.',
     'Reports freshness, metadata, route, link, duplicate-guidance, and always-on leakage warnings.',
     'The command exits 0 when warnings are present; reserve failure promotion for a later low-noise audit cycle.',
+    '',
+    '--decision-gate runs only the decision guard check against the base branch and exits 1 on any problem.',
+    '--required-on also asks GitHub whether each status that a guard names is required to merge into that branch.',
   ].join('\n');
 }
 
@@ -310,16 +340,7 @@ function checkDecisionLog({ root, path, warnings }) {
     });
   }
 
-  const declarations = [];
-  for (const { line, lineNumber, inContainer } of visibleMarkdownLines(text)) {
-    if (inContainer) continue;
-    const heading = line.replace(/[ \t]+#+[ \t]*$/, '');
-    const match = decisionHeadingPattern.exec(heading);
-    if (!match) continue;
-    const [, title, id] = match;
-    const slug = title.trimEnd().toLowerCase().replace(/[^\p{L}\p{M}\p{N}_ -]/gu, '').replaceAll(' ', '-');
-    declarations.push({ id, line: lineNumber, slug });
-  }
+  const declarations = decisionHeadings(text);
 
   // shortcut: plain heading slugs only; revisit if formatted or numbered anchors repeatedly warn.
   if (declarations.length >= 2 && !extractMarkdownLinks(text).some((link) => {
@@ -337,6 +358,216 @@ function checkDecisionLog({ root, path, warnings }) {
     });
   }
   return declarations;
+}
+
+function decisionHeadings(text) {
+  const declarations = [];
+  for (const { line, lineNumber, inContainer } of visibleMarkdownLines(text)) {
+    if (inContainer) continue;
+    const heading = line.replace(/[ \t]+#+[ \t]*$/, '');
+    const match = decisionHeadingPattern.exec(heading);
+    if (!match) continue;
+    const [, title, id] = match;
+    const slug = title.trimEnd().toLowerCase().replace(/[^\p{L}\p{M}\p{N}_ -]/gu, '').replaceAll(' ', '-');
+    declarations.push({ id, line: lineNumber, slug });
+  }
+  return declarations;
+}
+
+// Blocks on decisions that nothing guards. It proves that a named check is there, wired and, with requiredChecks,
+// required to merge. It cannot prove that the check can fail or that the quoted approval is real: reviewers do that.
+export function runDecisionGate({ repo, base, requiredChecks = null }) {
+  const root = resolve(repo);
+  let baseCommit;
+  try {
+    baseCommit = gitText(root, ['merge-base', base, 'HEAD']).trim();
+  } catch {
+    throw new Error(`Cannot compare with ${base}: fetch it with its history first (in CI, a full-depth checkout).`);
+  }
+  const files = listRepositoryFiles(root);
+  const baseFiles = gitText(root, ['ls-tree', '-r', '-z', '--name-only', baseCommit, '--', 'docs']).split('\0');
+  const readBase = (file) => gitText(root, ['show', `${baseCommit}:./${file}`]);
+  const decisions = readDecisions(files, (file) => readText(root, file));
+  const baseDecisions = readDecisions(baseFiles, readBase);
+  const failures = [];
+
+  const debt = files.includes(guardDebtFile) ? parseGuardDebt(readText(root, guardDebtFile)) : new Set();
+  const baseDebt = baseFiles.includes(guardDebtFile) ? parseGuardDebt(readBase(guardDebtFile)) ?? new Set() : null;
+  if (!debt) failures.push(`${guardDebtFile} must be a JSON array of decision IDs.`);
+  if (!decisions.length && files.some((file) => decisionPlacePattern.test(file))) {
+    failures.push('No decision was recognized, so nothing was checked. Use docs/decisions.md with D-1 or ADR-001 headings, or one file per decision in docs/adr/.');
+  }
+
+  const active = decisions.filter((decision) => decision.active);
+  const adoptable = [];
+  for (const decision of active) {
+    const { id, guards } = decision;
+    const before = baseDecisions.find((item) => item.id === id);
+    const mayBeListed = before?.active && before.text === decision.text && !before.guards.length && (!baseDebt || baseDebt.has(id));
+    if (debt?.has(id)) {
+      if (guards.length) failures.push(`${id} has a Guard line: remove ${id} from ${guardDebtFile}.`);
+      else if (!mayBeListed) failures.push(`${id} is new or changed, so it needs its own Guard line and cannot be listed in ${guardDebtFile}.`);
+    } else if (!guards.length) {
+      failures.push(`${id} has no Guard line (${decision.path}).`);
+      if (mayBeListed) adoptable.push(id);
+    }
+    for (const guard of guards) {
+      const problem = guardProblem(guard, { root, files, requiredChecks });
+      if (problem) failures.push(`${id} ${problem} (${decision.path}).`);
+    }
+    const added = guards.filter((guard) => !before?.guards.includes(guard));
+    if (added.some(isOpenGuard)) requireApproval(decision, before, 'leaves a part open');
+  }
+  if (!baseDebt && adoptable.length) {
+    failures.push(`First adoption: create ${guardDebtFile} with ${JSON.stringify(adoptable)}. After that the list can only get shorter.`);
+  }
+  for (const id of debt ?? []) {
+    if (!active.some((decision) => decision.id === id)) failures.push(`${id} is not an active decision: remove ${id} from ${guardDebtFile}.`);
+  }
+
+  for (const before of baseDecisions.filter((decision) => decision.active)) {
+    const now = decisions.find((decision) => decision.id === before.id);
+    if (!now) {
+      failures.push(`${before.id} was active and is gone. Keep the record and mark it superseded or deprecated.`);
+      continue;
+    }
+    const lost = before.guards.filter((guard) => !now.guards.includes(guard));
+    const closedByCheck = lost.every(isOpenGuard) && now.guards.some((guard) => checkGuardPattern.test(guard) && !before.guards.includes(guard));
+    if (!now.active) requireApproval(now, before, 'is retired');
+    else if (lost.length && !closedByCheck) requireApproval(now, before, 'loses or changes a guard');
+    else if (now.text !== before.text && !now.guards.some((guard) => checkGuardPattern.test(guard))) {
+      requireApproval(now, before, 'changes and no check guards it');
+    }
+  }
+
+  function requireApproval(decision, before, reason) {
+    const isNew = (approval) => !before?.approvals.includes(approval);
+    if (decision.approvals.some((approval) => isNew(approval) && /\d{4}-\d{2}-\d{2}.*["“].+["”]/.test(approval))) return;
+    failures.push(`${decision.id} ${reason}: add "Owner approval: <YYYY-MM-DD>, <where>: "<the owner's words>"" (${decision.path}).`);
+  }
+
+  return {
+    failures,
+    hostChecked: Boolean(requiredChecks),
+    active: active.length,
+    checked: active.filter(({ guards }) => guards.some((guard) => checkGuardPattern.test(guard))).length,
+    reviewOnly: active.filter(({ guards }) => guards.length && guards.every((guard) => reviewGuardPattern.test(guard))).length,
+    unguarded: active.filter(({ guards }) => !guards.length).map(({ id }) => id),
+    open: active.flatMap(({ id, guards }) => guards.filter(isOpenGuard).map((guard) => `${id}: ${openGuardPattern.exec(guard)[1]}`)),
+  };
+}
+
+export function renderDecisionGate({ failures, hostChecked, active, checked, reviewOnly, unguarded, open }) {
+  const list = unguarded.length ? ` (${unguarded.join(', ')})` : '';
+  return [
+    `Decision gate: ${active} active decisions: ${checked} with a check, ${reviewOnly} review only, ${unguarded.length} unguarded${list}`,
+    ...(checked && !hostChecked ? ['Not checked: whether the host requires the named statuses (add --required-on <branch>).'] : []),
+    ...open.map((part) => `Still open: ${part}`),
+    ...failures.map((failure) => `FAIL: ${failure}`),
+    failures.length ? `${failures.length} problem(s).` : 'OK',
+  ].join('\n');
+}
+
+// GitHub keeps required checks in two places: rulesets and the older branch protection.
+export function requiredCheckNames(ask, branch) {
+  const name = encodeURIComponent(branch);
+  const rules = ask(`repos/{owner}/{repo}/rules/branches/${name}?per_page=100`);
+  const { protection } = ask(`repos/{owner}/{repo}/branches/${name}`);
+  return new Set([
+    ...rules.flatMap((rule) => rule.type === 'required_status_checks' ? rule.parameters.required_status_checks.map(({ context }) => context) : []),
+    ...(protection?.required_status_checks?.contexts ?? []),
+  ]);
+}
+
+function askGitHub(root, path) {
+  try {
+    return JSON.parse(execFileSync('gh', ['api', path], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+  } catch (error) {
+    throw new Error(`Cannot read the required checks from GitHub: ${String(error.stderr || error.message).trim()}`);
+  }
+}
+
+function guardProblem(guard, { root, files, requiredChecks }) {
+  const reason = reviewGuardPattern.exec(guard) ?? openGuardPattern.exec(guard);
+  if (reason) return isPlaceholder(reason[1]) ? 'has a guard without a reason' : null;
+  const match = checkGuardPattern.exec(guard);
+  if (!match) return 'has a guard that is not in a known form';
+  const [, target, command, gate, status, badCase] = match;
+  const [check, ...name] = target.split('#');
+  for (const file of [check, gate]) {
+    if (!files.includes(file)) return `names a guard that is not there: ${file} is not a tracked file`;
+    if (extname(file).toLowerCase() === '.md') return `names a guard that cannot fail: ${file} is a document`;
+  }
+  if (name.length && !readText(root, check).includes(name.join('#'))) return `names a test that is not there: ${check} does not contain "${name.join('#')}"`;
+  const runs = readText(root, gate).split('\n').some((line) => line.includes(command) && !/^\s*(?:#|\/\/|\*|<!--)/.test(line));
+  if (!runs) return `names a guard that never runs: ${gate} does not run "${command}"`;
+  if (status && requiredChecks && !requiredChecks.has(status)) return `names a guard that cannot stop a merge: the host does not require the status "${status}"`;
+  return isPlaceholder(badCase) ? 'does not name the bad case that its check failed on' : null;
+}
+
+function isPlaceholder(text) {
+  return /^(?:|<.*>|tbd|todo|none|n\/a|\.+|(?:too )?(?:hard|difficult|slow|expensive) to (?:test|check))$/i.test(text.trim().replace(/(?<=\w)\.$/, ''));
+}
+
+function isOpenGuard(guard) {
+  return openGuardPattern.test(guard);
+}
+
+function parseGuardDebt(text) {
+  try {
+    const ids = JSON.parse(text);
+    return Array.isArray(ids) && ids.every((id) => typeof id === 'string') ? new Set(ids) : null;
+  } catch {
+    return null;
+  }
+}
+
+function readDecisions(files, read) {
+  return files.flatMap((path) => {
+    if (path === 'docs/decisions.md') {
+      const text = read(path).replace(/\r\n/g, '\n');
+      const lines = text.split('\n');
+      const headings = decisionHeadings(text);
+      return headings.map(({ id, line }, index) => (
+        parseDecision(id, path, lines.slice(line - 1, headings[index + 1] ? headings[index + 1].line - 1 : undefined).join('\n'))
+      ));
+    }
+    if (!/^docs\/adrs?\/.+\.md$/i.test(path) || /\/(?:index|readme)\.md$/i.test(path)) return [];
+    return [parseDecision(decisionFilenamePattern.exec(path)?.[1] ?? path.split('/').at(-1).slice(0, -3), path, read(path))];
+  });
+}
+
+function parseDecision(id, path, text) {
+  const fields = { guard: [], 'owner approval': [], status: [] };
+  const body = [];
+  let open = null;
+  for (const { line } of visibleMarkdownLines(text.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, ''))) {
+    const match = /^\s*(?:[-*+]\s+)?\*{0,2}(guard|owner approval|status)(?::\*{0,2}|\*{2}:)\s*(.*)$/i.exec(line);
+    if (match) {
+      const name = match[1].toLowerCase();
+      fields[name].push(match[2]);
+      open = name === 'status' ? null : fields[name];
+    } else if (open && /^\s*(?![-*+]\s|#|\*\*|[A-Z][\w ]*:)\S/.test(line)) {
+      open.push(`${open.pop()} ${line}`);
+    } else {
+      open = null;
+      body.push(line);
+    }
+  }
+  const collapse = (value) => value.replace(/\s+/g, ' ').trim();
+  const status = parseFrontmatter(text)?.fields.status || fields.status[0] || '';
+  return {
+    id,
+    path,
+    active: !/^\W*(?:proposed|draft|deprecated|superseded|rejected)\b/i.test(status),
+    text: collapse(body.join(' ')),
+    guards: fields.guard.map(collapse),
+    approvals: fields['owner approval'].map(collapse),
+  };
+}
+
+function gitText(root, args) {
+  return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 2 ** 26, stdio: ['ignore', 'pipe', 'ignore'] });
 }
 
 function checkMarkdownLinks({ root, markdownFiles, targetSets, warnings }) {

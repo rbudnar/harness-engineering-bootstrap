@@ -284,10 +284,6 @@ Example:
 
 Full decision bodies may be verbose, but the index must stay compact. Agents should read the index first, then open only the matching decisions unless the task explicitly asks for a full decision audit. File names should match the repository's decision ID convention, including any padding width, such as `ADR-026-thin-agent-entry-points.md` for three-digit ADR IDs or `D14-html-safety.md` for short decision IDs.
 
-Decision memory must not become an unrouted archive. When decision memory starts getting hard to scan, add an authoritative compact decision index with routing metadata immediately.
-
-For small or medium repositories, `docs/decisions.md` may remain a single file if it has a compact index at the top and agents can identify relevant active decisions without reading the whole file.
-
 For larger or higher-churn decision memory, splitting is the default implementation. Split `docs/decisions.md` into `docs/adr/INDEX.md` plus one file per decision when any of these are true:
 
 - Active-decision count exceeds about 25.
@@ -320,10 +316,34 @@ Each decision must include:
 - Why
 - Trade-offs and rejected alternatives
 - Consequences
-- Review rules, if this decision should affect PR review
+- Guard: what stops a violation (below)
+- Owner approval: the owner's words, when the rule or its guard was loosened
 - `Supersedes` / `Superseded by`, when relevant
 
 Active decisions are current truth. Deprecated or superseded decisions are preserved for history but must not drive new code or review comments.
+
+#### Guard: what holds a decision
+
+Every active decision says what stops a violation:
+
+```markdown
+Guard: `checks/worker.test.mjs#rejects a query outside the worker` runs as `node --test checks/*.test.mjs` in `.github/workflows/ci.yml`, blocks merge as `test`; seen failing on a query opened on the main thread
+Guard: review only: tone needs a reader; does the text match the style examples?
+Guard: open: the second platform still reads on the main thread, issue 41
+Owner approval: 2026-03-02, planning call: "ship the first platform, the second one follows"
+```
+
+- **First ask whether the rule still holds.** Restate or retire an overtaken rule. Do not build a check for it.
+- **A named check** exists, runs with exactly that command, and ends at whoever refuses: `blocks merge as` a status that the host requires, or `blocks release`. Choose it from the [sensor table](#architecture-enforcement). "Seen failing" means the bad case was in place, the gate's own command ran, and it failed for that reason; see what counts as proof under [`docs/testing.md`](#docstestingmd---test-strategy).
+- **`review only`** says why no check can decide, and gives the question the reviewer asks. "Hard to test" is not a reason. Never invent a check to fill the line.
+- **One line per platform or path that the rule covers.** A check that ran on one platform says nothing about another. A part without a check gets an `open` line with its issue. The order behind it is not done, and its issue stays open, until a check replaces that line.
+- **Loosening is the owner's decision.** This covers the rule, its guard, the check itself and the debt list. Quote the owner's words with date and place. Agents can type that line too, so the reviewer looks it up. If the repo merges through its own script, let the script refuse a change to decisions or their checks unless the owner's words are given at merge.
+
+Run `node scripts/harness-doctor.mjs --decision-gate <base ref> --required-on <branch>` in the quality gate, as a required status, from the first day. It needs the base branch history. Without `--required-on` (hosts other than GitHub, offline runs) check by hand that the host requires the statuses. An existing repo lists the IDs of its unguarded decisions once in `docs/decision-guard-debt.json`. The gate lets that list only get shorter, and a new or changed decision cannot use it. It asks for a new `Owner approval` line when a guard is dropped, changed or open, when a decision is retired, and when a text changes that no check guards.
+
+The gate proves that a check is there, is wired and is required. It does not prove that the check can fail, that it covers the whole rule, that every step between the command and the status runs, that a quoted approval is real, or that new wording above an unchanged check is harmless. Review answers those.
+
+A rule in an instruction file becomes a decision, cited by its ID, when a violation can lose or expose data, cost money, break a release or make the product slow. Leave other rules there as guidance, and do not call them enforced.
 
 For repos with many active or verbose decisions, add `scripts/decision-router.sh`, `scripts/decision-router.py`, or `scripts/decision-router.mjs`.
 
@@ -975,10 +995,11 @@ Do not store durable project facts only in provider memory. Promote durable fact
 ## Harness Rules
 
 - Search decision memory before changing an established pattern.
+- A fix that removes, bypasses or adds a fallback around a worker, queue, cache, transaction, boundary or guard is not a fix while the cause of the failure is unknown. Stop and bring the owner the evidence. If no decision covers that mechanism, get one written first.
+- Loosen a decision, its guard, its check or the guard debt list only with the owner's words. Work with a `Guard: open` line is not done.
 - Active decisions are current truth; deprecated/superseded decisions are history only.
 - For large or handoff-heavy work, use a checked-in execution plan only when durable coordination justifies it; give it an explicit retirement rule and retain it after closeout only for lasting value. Use scratchpads for temporary local reasoning.
 - If code changes user-visible behavior, commands, architecture, external semantics, review expectations, or reusable non-obvious patterns, update the relevant docs in the same PR.
-- If a decision changes review behavior, update the ADR and the canonical review harness in the same PR; update tool-specific adapters if they exist.
 - Apply the Harness Self-Correction rule above before calling the task done.
 - Run the repo's exact unified quality-gate command before declaring work complete, for example `node scripts/check.mjs`.
 - Do not add project facts to this file; put them in `docs/`.
@@ -1049,6 +1070,8 @@ Required sections:
    - Hard rules.
    - Every rule must cite an active decision ID.
    - Each rule should state consequence and suggested fix.
+   - A fix that removes, bypasses or adds a fallback around a worker, queue, cache, transaction, boundary or guard without the cause of the failure, even when every check is green.
+   - A loosened decision, guard, check or debt list whose quoted owner approval you cannot find at its source.
 4. **Flag and request justification**
    - Softer rules where exceptions may be valid.
    - Cite decisions or contracts where applicable.
@@ -1219,7 +1242,7 @@ When a repeated or high-risk failure appears, classify the fix:
 - Missing fact: update semantic docs.
 - Missing data semantics: add or update a data contract.
 - Missing cross-repo assumption: add or update a repo contract.
-- Missing rationale: add or update a decision.
+- Missing rationale: add or update a decision, with its guard.
 - Missed existing decision: update the decision index, decision router, task router, or path-scoped instructions.
 - Repeated workflow error: update procedural memory or a skill.
 - Missing runtime boundary: add or update agent-runtime safety docs, scoped tool configuration, approval tiers, or audit checks.
@@ -1346,7 +1369,26 @@ Support `--fix` when the repo has reliable auto-fixers.
 
 For structural changes, use the [complexity budget](references/simple-architecture.md#complexity-budget) in the existing task summary. Name the owner and the structural additions and removals. For additions, explain which requirement the simpler design would fail. In [review](references/simple-architecture.md#review), check the budget against the diff and identify what can be removed while preserving supported behavior.
 
-Use existing import rules or architecture tests where the current boundary is precise enough to check mechanically.
+Choose the sensor for a [guard](#guard-what-holds-a-decision) by the kind of rule:
+
+| Kind of rule | Sensor that works | Where it blocks | Bad case to prove it on | What it cannot see |
+|---|---|---|---|---|
+| Boundary: who may import, call or write what | Source check over all files, with an exception list that only shrinks | Merge | A forbidden call in a new file | Calls assembled at run time |
+| Placement: worker, queue, cache | Source check against fallbacks to the slow path, plus a test that runs each client with every platform's settings | Merge | A fallback for one platform | Real speed on a device |
+| Speed and size | Measured limit on the real engine and device; at merge, a count that stands in for it | Release; the count at merge | A deliberately slower version | Other devices and data sizes |
+| Never written or rewritten | Database constraint or trigger; otherwise a fixed list of writers; for shipped files, a check on the change's diff | The write, with a test of the refusal at merge | The forbidden write or edit | Rows from before the constraint |
+| Data survives: migration, backup, deletion | Run on a filled database and compare every column, for every table in the schema | Merge | A dropped value; a new table nobody handled | Data shapes the sample lacks |
+| Access and ownership | Call every route in the route table as another account | Merge | A route that trusts an ID from the caller | Entry points outside that table |
+| Look and layout | One measuring function on every shipped screen | Merge | A screen that breaks the limit | Whether it looks right |
+| Build, host, release | The start or deploy step refuses; a merge check keeps that refusal in place | Start or deploy, and merge | A wrong value; a commit with red checks | Later changes by hand on the host |
+| Agent actions: commands, permissions, owner's yes | Tool deny rule, token scope or host setting | Before the action | The forbidden command | Other tools with the same power |
+| Judgement: simplest design, tone, sequence | `review only`, with a named question | Review | None | Everything the reviewer misses |
+
+Three holes that leave every check green:
+
+- **It runs but does not stop.** A status that the host does not require, a scheduled report or a local script is not a guard.
+- **There is a second way in.** Look for another merge script, the host's API, an old repository name, a flag or variable that skips rules, and a lenient mode of the same command. Close it or guard it too.
+- **A list kept by hand.** Derive tables, routes, files and screens from the schema or the code, or fail on an item the list does not know.
 
 ### Baseline ADRs
 
@@ -1376,6 +1418,7 @@ Add a harness validator that checks:
 - Every hard review rule cites a decision ID
 - Broken internal doc links fail the check
 - Optional docs with `last_verified` fields are not past the configured stale threshold
+- Every active decision has a valid guard or is on the shrinking debt list (the doctor's `--decision-gate`)
 - Duplicate command definitions or duplicated instruction blocks are reported as rot risks
 - Data contracts referenced by `docs/data-contracts/INDEX.md` exist and have metadata
 - Repo contracts referenced by `docs/repo-contracts/INDEX.md` exist and have metadata
@@ -1421,7 +1464,7 @@ Add a warning-mode command such as `node scripts/harness-doctor.mjs` before addi
 - Optional-module detail leaking into always-on instruction files.
 - Obvious duplicate guidance across always-on adapters.
 
-The doctor should exit `0` when warnings are present. Promote any warning to a failing check only after at least one audit cycle shows low noise and an active decision records the promotion.
+In this audit mode the doctor exits `0` when warnings are present; `--decision-gate` is separate and blocks from the first day. Promote any warning to a failing check only after at least one audit cycle shows low noise and an active decision records the promotion.
 
 ### Optional Contract Coverage Checks
 
@@ -1447,6 +1490,7 @@ Recommended section:
 - [ ] Updated data contracts
 - [ ] Updated repo contracts
 - [ ] Added or updated enforcement/checks
+- [ ] Loosens a decision, its guard, its check or the guard debt list; the owner's words: <link>
 - [ ] No harness impact
 
 ## External Context
@@ -1513,7 +1557,7 @@ The measurement layer has four possible parts:
 
 Default CI policy:
 
-- Fail PRs for deterministic harness violations: missing required files, broken internal links, invalid indexes, duplicate active decision IDs, missing required metadata, stale active rules that exceed the repo threshold, and active review rules that cite missing or superseded decisions.
+- Fail PRs for deterministic harness violations: missing required files, broken internal links, invalid indexes, duplicate active decision IDs, active decisions without a valid guard, missing required metadata, stale active rules that exceed the repo threshold, and active review rules that cite missing or superseded decisions.
 - Warn first for heuristic checks: contract coverage scans, broad dependency detection, stale optional references, duplicate prose similarity, and provider-memory conflict markers.
 - Promote warnings to failures only after the check is reliable, low-noise, and documented in an active decision.
 
@@ -1682,7 +1726,7 @@ Do not treat baseline imperfections as automatic blockers. The goal is to make t
 - [ ] Normalize agent-specific instruction files to point back to `AGENTS.md`, if present
 - [ ] Create or update `docs/README.md`
 - [ ] Create or update `docs/architecture.md`
-- [ ] Create or update decision memory: `docs/decisions.md` or `docs/adr/`
+- [ ] Create or update decision memory: `docs/decisions.md` or `docs/adr/`, with a guard per active decision and the decision gate as a required status
 - [ ] Add a compact decision index with status, area, applies-to, read-when, rule, and detail/anchor fields
 - [ ] Add a decision-router script when decision count, file length, or repeated misses justify it
 - [ ] Create or update `docs/testing.md`

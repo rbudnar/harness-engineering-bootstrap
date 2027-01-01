@@ -729,6 +729,7 @@ function buildRequiredCore(survey, operation) {
       + ' From the [simple architecture defaults](https://github.com/rbudnar/harness-engineering-bootstrap/blob/main/templates/references/simple-architecture.md), condense the opening rules, Before implementation, and Where code goes into the shared `AGENTS.md`.'
       + ' Route structural changes to the complexity budget and review guidance.'
     : '';
+  const decisionGuardGuidance = ' Give each active decision a Guard line and run `node scripts/harness-doctor.mjs --decision-gate <base ref> --required-on <branch>` as a required check; list unguarded older decisions in docs/decision-guard-debt.json.';
   const harnessValidationControls = survey.harnessControls.filter(isHarnessValidationControlPath);
   const harnessValidationAutomation = harnessValidationAutomationEvidence(survey, harnessValidationControls);
   const harnessValidationStatus = harnessValidationControls.length && harnessValidationAutomation.length
@@ -775,8 +776,8 @@ function buildRequiredCore(survey, operation) {
       status: hasDecisionMemory ? 'present' : 'missing',
       evidence: survey.docs.decisionFiles,
       action: hasDecisionMemory
-        ? 'Keep active decisions routable by area, path, and read-when trigger.'
-        : 'Add docs/decisions.md or docs/adr/INDEX.md before relying on chat history for durable decisions.',
+        ? 'Keep active decisions routable by area, path, and read-when trigger.' + decisionGuardGuidance
+        : 'Add docs/decisions.md or docs/adr/INDEX.md before relying on chat history for durable decisions.' + decisionGuardGuidance,
       smallerControl: 'Use one compact decisions file until decision count or body length justifies split ADR files.',
     },
     {

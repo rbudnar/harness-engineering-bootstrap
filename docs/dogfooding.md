@@ -96,7 +96,7 @@ Use these headings when automation writes a suggestion file:
 node scripts/template-fitness.mjs
 ```
 
-CI runs `node scripts/harness-doctor.mjs` as a warning-mode rot audit so humans do not have to remember it. An audit that finds no files to check is a warning, not a pass; hold new checks here to the same rule. Run it locally for fast feedback when changing durable memory, routes, contracts, or references.
+CI runs `node scripts/harness-doctor.mjs` as a warning-mode rot audit so humans do not have to remember it. An audit that finds no files to check is a warning, not a pass; hold new checks here to the same rule. Run it locally for fast feedback when changing durable memory, routes, contracts, or references. CI also runs the decision gate (`--decision-gate origin/main --required-on main`): it blocks when an active record in [decisions.md](decisions.md) has no valid guard or names a status that `main` does not require.
 Weekly reporting runs `.github/workflows/weekly-harness-report.yml`, comments on the standing "Weekly Harness Report" issue for notification, uploads artifacts, and creates or updates "Harness problems detected by weekly report" before failing when checks fail or doctor warnings appear. PR readiness runs `.github/workflows/pr-agent-inbox.yml`, keeps a sticky "PR Agent Inbox" comment current, and publishes `agent-inbox-clean` as the agent-actionability status: green when no agent-actionable work remains, red when agents can act, while human-only waiting stays visible in the sticky comment and GitHub's native review gates.
 To validate a proposal file from automation, run:
 
