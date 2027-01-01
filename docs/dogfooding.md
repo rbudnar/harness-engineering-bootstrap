@@ -8,7 +8,7 @@ This repository dogfoods the Harness Engineering Bootstrap template as an anti-b
 - Provider-specific always-on or path/glob adapters, if added, must be short redirects back to `AGENTS.md` and should exist only when native `AGENTS.md` loading is insufficient for that provider surface.
 - Current provider adapters are `CLAUDE.md`, `GEMINI.md`, and `.github/copilot-instructions.md`; no Cursor/Windsurf path adapters are present.
 - Do not put template phases, bootstrap checklists, reference lists, or optional-module details in always-on files. Repository documentation is durable authority, not a task diary: keep transient status, sequencing, inventories, and one-time checklists with the issue, PR, or ignored task state unless a bounded checked-in plan has an explicit retirement rule.
-- Repo-local skills are pulled context under the [Agent Skills specification](https://agentskills.io/specification), not always-on guidance; current skill: `.agents/skills/contract-memory/SKILL.md` for contract-memory work.
+- Keep testable harness rules in existing checks. Run the lookup from `AGENTS.md` before work and again during the existing independent review. Use [contract-memory](../.agents/skills/contract-memory/SKILL.md) for contract-memory work.
 - Default budget: `AGENTS.md` up to 80 lines, each provider adapter up to 40 lines, total always-on guidance up to 160 lines.
 
 ## Suggestion Admission
@@ -97,7 +97,7 @@ node scripts/template-fitness.mjs
 ```
 
 CI runs `node scripts/harness-doctor.mjs` as a warning-mode rot audit so humans do not have to remember it. An audit that finds no files to check is a warning, not a pass; hold new checks here to the same rule. Run it locally for fast feedback when changing durable memory, routes, contracts, or references.
-Weekly reporting runs `.github/workflows/weekly-harness-report.yml`, comments on the standing "Weekly Harness Report" issue for notification, uploads artifacts, and creates or updates "Harness problems detected by weekly report" before failing when checks fail or doctor warnings appear. PR readiness runs `.github/workflows/pr-agent-inbox.yml`, keeps a sticky "PR Agent Inbox" comment current, and publishes `agent-inbox-clean` as the agent-actionability status: green when no agent-actionable work remains, red when agents can act, while human-only waiting stays visible in the sticky comment and GitHub's native review gates.
+Weekly reporting runs `.github/workflows/weekly-harness-report.yml`, comments on the standing "Weekly Harness Report" issue for notification, uploads artifacts, and creates or updates "Harness problems detected by weekly report" before failing when checks fail or doctor warnings appear. The [PR Agent Inbox](repo-contracts/github-pr-agent-inbox.md) fails on actionable findings and waits for exact-head rule review evidence.
 To validate a proposal file from automation, run:
 
 ```bash

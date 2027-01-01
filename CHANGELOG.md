@@ -8,13 +8,22 @@ Released HEB sections use `## vX.Y.Z - YYYY-MM-DD`; see `docs/releases.md` for t
 
 ### Template Changes
 
+- Put testable rules in their checks and route judgment rules by path. Accept exact-head hosted or human rule review, with report-only rule state for repositories without an independent reviewer.
+
 ### Planner And Metadata
 
 ### Migration
 
+- Nothing changes until you update. Existing decision files, IDs, indexes, and routers stay valid. Do not delete them because of this release.
+- Start with one rule that agents often miss. Mark it with `RULE:`, run the lookup on a path it covers, then mark more rules as you touch them. Unmarked rules do not appear in the lookup.
+- The lookup needs Git and Node.js 20 or newer. An existing router can do the same job.
+- The status check is optional and works on GitHub only. Before you require it, confirm who reviews: a hosted reviewer or a second account. Without either, use `--report-rule-review`.
+
 ### Validation
 
 ### Rollback
+
+- Remove the lookup, its instruction in `AGENTS.md`, and the rule condition of the status check. Keep the tests and decision files. `RULE:` lines are plain comments and can stay.
 
 ## v0.5.0 - 2026-12-28
 

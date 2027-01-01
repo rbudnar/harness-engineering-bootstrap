@@ -25,6 +25,7 @@
     "scripts/terminal-bench-comparison.mjs",
     "scripts/harness-doctor.mjs",
     "scripts/harness-bootstrap-plan.mjs",
+    "scripts/rule-lookup.mjs",
     "scripts/template-fitness.mjs",
     "templates/",
     "test/fixtures/terminal-bench-comparison/"

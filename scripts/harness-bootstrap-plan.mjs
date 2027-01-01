@@ -225,6 +225,18 @@ const cliOptionsWithValues = new Set([
 
 const moduleDefinitions = [
   {
+    id: 'decision-memory',
+    title: 'Decision memory',
+    trigger: (survey) => survey.docs.hasDecisionMemory,
+    evidence: (survey) => samplePaths(survey.docs.decisionFiles),
+    smallerControl:
+      'Put testable rules in their checks first; add decision records only for rules that need judgment.',
+    validation:
+      'Route active decision rules by path with COVERS: and check them in the existing independent review.',
+    rejection:
+      'No existing decision record was detected; add docs/decisions.md or docs/adr/ only when a rule needs judgment.',
+  },
+  {
     id: 'data-contracts',
     title: 'Data contracts',
     trigger: (survey) => survey.dataHints.length > 0,
@@ -671,7 +683,19 @@ export function parseArgs(args) {
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
-    if (arg === 'init') {
+    if (arg === 'rules') {
+      if (parsed.command !== 'plan') throw new Error('Only one command is supported: init or rules.');
+      parsed.command = 'rules';
+      const rest = args.slice(i + 1);
+      if (rest[0] === '--base') {
+        if (!rest[1]) throw new Error('--base requires a revision.');
+        parsed.base = rest[1];
+        rest.splice(0, 2);
+      }
+      if (!rest.length) throw new Error('rules requires one or more paths.');
+      parsed.paths = rest;
+      break;
+    } else if (arg === 'init') {
       if (parsed.command !== 'plan') throw new Error('Only one command is supported: init.');
       parsed.command = 'init';
     } else if (arg === '--help' || arg === '-h') {
@@ -723,7 +747,6 @@ export function parseArgs(args) {
 function buildRequiredCore(survey, operation) {
   const commandEvidence = survey.commands.map((command) => command.command);
   const docsReadme = findDocsReadmePath(survey.docs.files);
-  const hasDecisionMemory = survey.docs.hasDecisionMemory;
   const bootstrapArchitectureGuidance = operation === 'bootstrap'
     ? ' Record domain owners for rules and authoritative data.'
       + ' From the [simple architecture defaults](https://github.com/rbudnar/harness-engineering-bootstrap/blob/main/templates/references/simple-architecture.md), condense the opening rules, Before implementation, and Where code goes into the shared `AGENTS.md`.'
@@ -768,16 +791,6 @@ function buildRequiredCore(survey, operation) {
         : 'Add the smallest architecture note that explains module boundaries, data flow, and non-obvious runtime behavior.')
         + bootstrapArchitectureGuidance,
       smallerControl: 'Use README sections first if the architecture is tiny and stable.',
-    },
-    {
-      id: 'decision-memory',
-      title: 'Decision memory',
-      status: hasDecisionMemory ? 'present' : 'missing',
-      evidence: survey.docs.decisionFiles,
-      action: hasDecisionMemory
-        ? 'Keep active decisions routable by area, path, and read-when trigger.'
-        : 'Add docs/decisions.md or docs/adr/INDEX.md before relying on chat history for durable decisions.',
-      smallerControl: 'Use one compact decisions file until decision count or body length justifies split ADR files.',
     },
     {
       id: 'testing-docs',
@@ -6143,6 +6156,8 @@ Read-only survey and bootstrap plan generator.
 
 Commands:
   init                Print a first-time bootstrap plan. Dry-run only; --write is not implemented.
+  rules [--base <rev>] <paths...>
+                      Print registered rules for paths, plus rules removed since <rev>. Set --repo before rules.
 
 Options:
   --repo <path>       Repository to survey. Defaults to the current directory.
@@ -6158,6 +6173,18 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
     printHelp();
+    return;
+  }
+
+  if (args.command === 'rules') {
+    const { lookupRules } = await import('./rule-lookup.mjs');
+    const { rules, errors } = lookupRules(args.repo, args.paths, { base: args.base });
+    if (rules.length) console.log(rules.join('\n'));
+    else if (!errors.length) console.log('0 registered rules');
+    if (errors.length) {
+      console.error(errors.join('\n'));
+      process.exitCode = 1;
+    }
     return;
   }
 

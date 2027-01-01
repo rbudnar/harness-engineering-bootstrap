@@ -7,7 +7,7 @@ import { test } from 'node:test';
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 function read(path) {
-  return readFileSync(resolve(repoRoot, path), 'utf8');
+  return readFileSync(resolve(repoRoot, path), 'utf8').replaceAll('\r\n', '\n');
 }
 
 function assertExists(path) {
@@ -49,6 +49,7 @@ test('publisher workflow is event-driven and review events enter only through th
   assertIncludes(publisher, 'workflow_run:', 'workflow_run admission');
   assertIncludes(publisher, 'workflows: [PR Agent Inbox Signal, Template Fitness]', 'exact admitted producer names');
   assertIncludes(publisher, 'types: [completed]', 'completed-only workflow_run admission');
+  assertIncludes(publisher, 'issue_comment:\n    types: [created, edited]', 'hosted summary creation and edits');
 });
 
 test('signal workflow is a hosted zero-capability no-op carrying only anchored PR identity', () => {
@@ -92,6 +93,7 @@ test('publisher workflow checks base authority before checkout and writes pendin
   assertNotIncludes(publisher, 'self-hosted', 'self-hosted publisher runner');
   assertNotIncludes(publisher, 'rbudnar-linux', 'named persistent runner');
   assertIncludes(publisher, 'persist-credentials: false', 'checkout credentials disabled');
+  assertIncludes(publisherJob, 'fetch-depth: 0', 'publisher can walk the base ancestry');
   assertIncludes(publisher, 'DEFAULT_BRANCH_NAME', 'route-time default branch name');
   assertIncludes(publisher, 'DEFAULT_BRANCH_OID', 'route-time default branch OID');
   assert.ok(revalidate >= 0, 'post-queue authority step must exist');

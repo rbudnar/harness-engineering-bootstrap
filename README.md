@@ -53,7 +53,7 @@ node scripts/harness-bootstrap-plan.mjs --repo /absolute/path/to/target-repo --m
 - [Template](templates/Harness%20Engineering%20Bootstrap.md) - the current bootstrap template.
 - [Dogfooding guide](docs/dogfooding.md), [benchmark protocol](docs/benchmark-protocol.md), [benchmark runner/schema](docs/benchmark-runner.md), [Terminal-Bench comparison runner](scripts/terminal-bench-comparison.mjs), [first pilot report](docs/benchmark-pilot-2026-07.md), and [benchmark governance](docs/benchmark-governance.md) - how this repo keeps the template trim and evaluates adoption outcomes without overstating evidence.
 - [Template fitness check](scripts/template-fitness.mjs) and [harness doctor](scripts/harness-doctor.mjs) - local bloat guard plus warning-mode rot audit.
-- [Bootstrap planner](scripts/harness-bootstrap-plan.mjs) - read-only repo survey that emits review-ready markdown or JSON.
+- [Bootstrap planner](scripts/harness-bootstrap-plan.mjs) - read-only survey and [rule lookup](templates/Harness%20Engineering%20Bootstrap.md#decision-memory-docsdecisionsmd-or-docsadr). Run `node scripts/harness-bootstrap-plan.mjs --repo /path/to/repo rules src/example.go` with repository-relative paths.
 - [Package metadata](package.json) - local and GitHub-ref bin entrypoint for the read-only planner.
 - [Changelog](CHANGELOG.md) - version history and major design changes.
 - [Release policy](docs/releases.md) - HEB version, tag, release-note, and update metadata contract.

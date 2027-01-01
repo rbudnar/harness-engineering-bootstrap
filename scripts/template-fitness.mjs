@@ -917,6 +917,10 @@ function checkPrAgentInboxContract() {
     if (!publisher.includes(text)) fail(`.github/workflows/pr-agent-inbox.yml must include event contract anchor: ${text}`);
   }
 
+  for (const path of ['AGENTS.md', 'templates/Harness Engineering Bootstrap.md']) {
+    if (!/^## Code Review Rules$/m.test(read(path))) fail(`${path} must expose Code Review Rules to hosted review.`);
+  }
+
   for (const text of [
     'name: PR Agent Inbox Signal',
     'run-name: "PR Agent Inbox Signal #${{ github.event.pull_request.number }}"',

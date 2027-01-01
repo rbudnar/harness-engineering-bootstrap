@@ -57,6 +57,28 @@ test('surveys a small JavaScript repo and renders the review-ready plan contract
   assert(plan.rejectedModules.some((module) => module.id === 'pr-workflow-metrics'));
 });
 
+test('planner treats decision-memory as a triggered module instead of required core and template checklist omits deleted index columns', () => {
+  const basicSurvey = surveyRepository(resolve(fixturesRoot, 'basic-js'));
+  const basicPlan = buildBootstrapPlan(basicSurvey, { date: '2027-01-01' });
+  assert.equal(basicPlan.requiredCore.some((item) => item.id === 'decision-memory'), false);
+  assert.equal(basicPlan.rejectedModules.some((module) => module.id === 'decision-memory'), true);
+
+  const tempRoot = mkdtempSync(resolve(tmpdir(), 'heb-decision-module-'));
+  try {
+    mkdirSync(resolve(tempRoot, 'docs'), { recursive: true });
+    writeFileSync(resolve(tempRoot, 'docs', 'decisions.md'), 'RULE: Keep review.\nCOVERS: README.md\n');
+    writeFileSync(resolve(tempRoot, 'README.md'), '# Sample\n');
+    const withDecisions = buildBootstrapPlan(surveyRepository(tempRoot), { date: '2027-01-01' });
+    assert.equal(withDecisions.requiredCore.some((item) => item.id === 'decision-memory'), false);
+    assert.equal(withDecisions.triggeredModules.some((module) => module.id === 'decision-memory'), true);
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
+
+  const template = readFileSync(resolve(repoRoot, 'templates/Harness Engineering Bootstrap.md'), 'utf8');
+  assert.doesNotMatch(template, /status, area, applies-to, read-when, rule, and detail\/anchor/);
+});
+
 test('recommends the simple architecture defaults for bootstraps only', () => {
   const tempRoot = mkdtempSync(resolve(tmpdir(), 'heb-architecture-guidance-'));
   try {

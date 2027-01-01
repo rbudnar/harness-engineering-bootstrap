@@ -1,3 +1,4 @@
+# RULE: Run every script test file, template fitness, and harness doctor in CI.
 name: Template Fitness
 
 on:
