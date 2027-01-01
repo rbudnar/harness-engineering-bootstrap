@@ -39,7 +39,7 @@ This bootstrap document is intentionally more detailed than the files it creates
 Use it in this order:
 
 1. Survey the repository and produce a short, review-ready setup plan.
-2. Create the required core: `AGENTS.md`, `docs/README.md`, architecture docs, decision memory, testing docs, CI/CD docs, human guide, one exact unified quality-gate command, harness validation, and a minimal local metrics baseline.
+2. Create the required core: `AGENTS.md`, `docs/README.md`, architecture docs, testing docs, CI/CD docs, human guide, one exact unified quality-gate command, harness validation, and a minimal local metrics baseline. Keep decision memory where a test cannot hold a rule.
 3. Add optional modules only when their trigger conditions are already present.
 4. Establish a baseline so future harness changes can be measured.
 
@@ -47,7 +47,6 @@ Required core:
 
 - Thin cross-agent entry point using `AGENTS.md`
 - Task-routed docs
-- Decision memory
 - Deterministic quality gate
 - Provider-memory precedence rule
 - Harness validation
@@ -56,6 +55,7 @@ Required core:
 
 Triggered modules:
 
+- Decision memory for rules that need judgment
 - Contract memory for external data semantics and cross-repo assumptions (`docs/data-contracts/` and `docs/repo-contracts/`)
 - Internal data-store docs for repo-owned persistence formats, migrations, locks, and schemas
 - References for private, version-sensitive, or repeatedly misunderstood procedures
@@ -247,10 +247,9 @@ Include:
 
 ### Decision Memory: `docs/decisions.md` or `docs/adr/`
 
-Use one of these based on repo size:
+Put a rule in a test whenever the test can hold it. Put the reason and who decided it in the test's failure message or one comment, and see the test fail on a real bad case before accepting it. For a mixed rule, test the part a test can hold and record the rest. Retire a record once tests hold the whole rule. Apply this when touching an old record.
 
-- Small repo or fewer than about 10 active decisions: use `docs/decisions.md`.
-- Larger repo, monorepo, or many decisions: use `docs/adr/INDEX.md` plus one ADR file per decision.
+Use `docs/decisions.md` for a small set, or `docs/adr/INDEX.md` with separate ADRs when the set is hard to scan. Keep existing routes and links working when you split it.
 
 Decision memory must be routable. Do not create a long archive that agents must read from top to bottom.
 
@@ -278,33 +277,10 @@ Example:
 ```markdown
 | ID | Status | Area | Applies To | Read When | Rule | Detail |
 |---|---|---|---|---|---|---|
-| D14 | Active | HTML safety | `components/*table*`, `components/*chart*` | using `ui.html(... sanitize=False)` | Escape every interpolated value server-side. | [D14](adr/D14-html-safety.md) |
-| D25 | Active | Caching | `services/data_service.py`, `services/disk_cache.py` | changing cache keys, invalidation, or Databricks fetches | Preserve the L1/L2/L3 cache contract and documented invalidation semantics. | [D25](adr/D25-disk-cache.md) |
+| D14 | Active | Caching | `services/*cache*` | changing what can be served stale | Resolve freshness and availability trade-offs for the affected callers. | [D14](adr/D14-cache-freshness.md) |
 ```
 
-Full decision bodies may be verbose, but the index must stay compact. Agents should read the index first, then open only the matching decisions unless the task explicitly asks for a full decision audit. File names should match the repository's decision ID convention, including any padding width, such as `ADR-026-thin-agent-entry-points.md` for three-digit ADR IDs or `D14-html-safety.md` for short decision IDs.
-
-Decision memory must not become an unrouted archive. When decision memory starts getting hard to scan, add an authoritative compact decision index with routing metadata immediately.
-
-For small or medium repositories, `docs/decisions.md` may remain a single file if it has a compact index at the top and agents can identify relevant active decisions without reading the whole file.
-
-For larger or higher-churn decision memory, splitting is the default implementation. Split `docs/decisions.md` into `docs/adr/INDEX.md` plus one file per decision when any of these are true:
-
-- Active-decision count exceeds about 25.
-- `docs/decisions.md` exceeds about 700-1000 lines.
-- `docs/decisions.md` exceeds about 300-500 lines and decisions are no longer easy to scan.
-- Multiple areas or teams contribute decisions.
-- Agents or reviewers repeatedly miss relevant decisions.
-- Decision bodies need long rationale, alternatives, or incident history.
-
-At or above these thresholds, choose one outcome before declaring the bootstrap complete:
-
-1. Split ADR bodies into `docs/adr/<id>-<slug>.md` files, or another documented stable naming pattern, and keep `docs/adr/INDEX.md` as the authoritative first-read surface.
-2. Defer splitting as an accepted temporary harness gap, with a reason, owner or follow-up, and a compact index/router still added in the same bootstrap.
-
-Do not leave a long unindexed `docs/decisions.md` as an accepted final state. Do not split decisions unless the index remains authoritative and validated.
-
-When splitting from `docs/decisions.md` to `docs/adr/`, keep `docs/decisions.md` as a short redirect shim to `docs/adr/INDEX.md` if existing PRs, docs, memories, or external links may still point at it. Delete the old file only after the split PR records a link inventory, such as repo search plus any docs link checker, confirming it is no longer a useful route.
+Read the index first and open only the matching records. Keep the repository's existing decision IDs and routes.
 
 Each decision must include:
 
@@ -325,40 +301,7 @@ Each decision must include:
 
 Active decisions are current truth. Deprecated or superseded decisions are preserved for history but must not drive new code or review comments.
 
-For repos with many active or verbose decisions, add `scripts/decision-router.sh`, `scripts/decision-router.py`, or `scripts/decision-router.mjs`.
-
-The router should accept changed files, task labels, or both, and print relevant active decisions:
-
-```bash
-./scripts/decision-router.py --files services/data_service.py components/activity_table_html.py
-./scripts/decision-router.py --task "change Databricks cache behavior"
-```
-
-The router can be simple. A path-glob and keyword match over the decision index is enough at first. Prefer deterministic routing over vector search for PR-time checks.
-
-Expected output:
-
-```text
-Relevant active decisions:
-- D14 HTML safety: components/*table*, components/*chart*
-- D22 Databricks wrapper: services/data_service.py
-- D25 Disk cache: services/data_service.py, services/disk_cache.py
-```
-
-Use the router in PR checks or job summaries when changed files intersect decision-covered paths. This catches missing decision context without requiring agents to read every decision.
-
-The router should be checked for MECE quality:
-
-- Mutually exclusive: one changed path or task should not route to multiple conflicting decisions unless chaining is intentional and documented.
-- Collectively exhaustive: common task types should not fall through with no relevant route when active decisions clearly apply.
-- Exceptions are allowed when a task genuinely crosses domains, but the output should make the relationship clear.
-
-At bootstrap time, require at least a manual MECE note or validator warning when routed decisions, docs, or skills already exist. The harness validator should eventually check:
-
-- Every active decision has `Area`, `Applies To`, and `Read When` routing fields or appears in the compact decision index.
-- Router output excludes deprecated and superseded decisions.
-- Review rules cite only active decisions.
-- `harness:miss-decision-route` markers are counted so router gaps become measurable.
+For the PR harness check, use the existing review and its result. A test cannot decide whether a trade-off still fits, and an index only tells a reviewer where to look. Use [decision-check](skills/decision-check/SKILL.md) to check relevant decisions and changes to test enforcement. Copy it into the repo's normal skill directory if needed. Check it against a real violation and a harmless diff. Revisit it after a missed decision or repeated irrelevant findings, and retire the route when no rules or enforcement changes need it.
 
 ### `docs/testing.md` - Test Strategy
 
@@ -372,6 +315,21 @@ Include:
 - What counts as proof when an agent checks its own change
 
 A check proves something only if it could have failed. For UI, CLI, and data changes, run the change against a fixture with known contents and assert what appears; a screen that opens or a command that exits `0` can still be empty. Make a check that selected or inspected zero items report that instead of passing. Drop this wording once the repo's own checks enforce it.
+
+| Kind of rule | Kind of test or check |
+|---|---|
+| Boundary | Check for forbidden imports, calls, or writes across the source tree. |
+| Worker, queue, or cache placement | Check each supported runtime takes the required path. |
+| Speed or size | Measure a limit on the real engine or device. |
+| Forbidden write | Enforce a storage constraint and test the refusal. |
+| Migration, backup, or deletion | Run against populated data and compare what must survive. |
+| State after failure | Inject a fault on the real path and assert the final state. |
+| Generated files or paired edits | Regenerate and compare, or check both sides of the diff. |
+| Access and ownership | Exercise own and foreign records and check side effects. |
+| Layout | Measure the shipped states and supported text sizes. |
+| Build, host, or release | Test that startup or deployment refuses the bad case. |
+| Agent permissions | Exercise the tool denial or credential scope. |
+| Design or other judgment | Record the part that needs judgment and give the reviewer a question. |
 
 When a change claims a speed, cost, or quality improvement, first compare the unchanged version against itself to measure the noise, then run both versions several times, alternating, under the same conditions; five runs each is a reasonable start, and a deterministic count such as bytes or queries needs only one. Report an improvement only when the repeated results do not overlap and the gap exceeds that noise; otherwise report no measurable difference. Show what was completed beside the number, so skipped work cannot look like a gain. Skip this for changes that make no such claim.
 
@@ -974,11 +932,11 @@ Do not store durable project facts only in provider memory. Promote durable fact
 
 ## Harness Rules
 
-- Search decision memory before changing an established pattern.
+- Prove the cause before removing, bypassing, or adding a fallback around a worker, queue, cache, transaction, boundary, or check.
 - Active decisions are current truth; deprecated/superseded decisions are history only.
 - For large or handoff-heavy work, use a checked-in execution plan only when durable coordination justifies it; give it an explicit retirement rule and retain it after closeout only for lasting value. Use scratchpads for temporary local reasoning.
 - If code changes user-visible behavior, commands, architecture, external semantics, review expectations, or reusable non-obvious patterns, update the relevant docs in the same PR.
-- If a decision changes review behavior, update the ADR and the canonical review harness in the same PR; update tool-specific adapters if they exist.
+- If a rule changes review behavior, update its test or ADR and any affected canonical review guidance in the same PR.
 - Apply the Harness Self-Correction rule above before calling the task done.
 - Run the repo's exact unified quality-gate command before declaring work complete, for example `node scripts/check.mjs`.
 - Do not add project facts to this file; put them in `docs/`.
@@ -1043,7 +1001,7 @@ Required sections:
 2. **Before reviewing, read**
    - `AGENTS.md`
    - `docs/README.md`
-   - Decision memory: `docs/decisions.md` or `docs/adr/INDEX.md`
+   - Decision memory, when a rule needs judgment: `docs/decisions.md` or `docs/adr/INDEX.md`
    - Relevant data or repo contracts when the diff touches them
 3. **Reject outright**
    - Hard rules.
@@ -1495,6 +1453,7 @@ The measurement layer has four possible parts:
    - Required command: run the repo's exact unified quality-gate command, which must include harness validation once the harness exists.
    - If the repo separates checks, run the repo's exact harness validator command directly in the PR workflow too.
    - Output: CI status plus a short job summary.
+   - Have an agent or model other than the author use [decision-check](skills/decision-check/SKILL.md) on the final PR head during the existing review and include its result there. Name up to ten always-applicable rules in the review guidance, including the cause-proof rule from `AGENTS.md`.
 
 2. **Minimal local metrics baseline**
    - Run locally and in CI once the harness exists.
@@ -1682,9 +1641,9 @@ Do not treat baseline imperfections as automatic blockers. The goal is to make t
 - [ ] Normalize agent-specific instruction files to point back to `AGENTS.md`, if present
 - [ ] Create or update `docs/README.md`
 - [ ] Create or update `docs/architecture.md`
-- [ ] Create or update decision memory: `docs/decisions.md` or `docs/adr/`
+- [ ] Test rules where possible and keep residual judgment in `docs/decisions.md` or `docs/adr/`
 - [ ] Add a compact decision index with status, area, applies-to, read-when, rule, and detail/anchor fields
-- [ ] Add a decision-router script when decision count, file length, or repeated misses justify it
+- [ ] Route decision-check through the existing PR review for decision rules and changes to test enforcement
 - [ ] Create or update `docs/testing.md`
 - [ ] For parsers, classifiers, planners, resolvers, migrations, command runners, or safety gates, define false-safe/false-blocking risks and a fixture matrix before review
 - [ ] Create or update `docs/ci-cd.md`

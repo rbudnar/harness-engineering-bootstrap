@@ -8,7 +8,7 @@ This repository dogfoods the Harness Engineering Bootstrap template as an anti-b
 - Provider-specific always-on or path/glob adapters, if added, must be short redirects back to `AGENTS.md` and should exist only when native `AGENTS.md` loading is insufficient for that provider surface.
 - Current provider adapters are `CLAUDE.md`, `GEMINI.md`, and `.github/copilot-instructions.md`; no Cursor/Windsurf path adapters are present.
 - Do not put template phases, bootstrap checklists, reference lists, or optional-module details in always-on files. Repository documentation is durable authority, not a task diary: keep transient status, sequencing, inventories, and one-time checklists with the issue, PR, or ignored task state unless a bounded checked-in plan has an explicit retirement rule.
-- Repo-local skills are pulled context under the [Agent Skills specification](https://agentskills.io/specification), not always-on guidance; current skill: `.agents/skills/contract-memory/SKILL.md` for contract-memory work.
+- Repo-local skills are [pulled context](https://agentskills.io/specification). Use [contract-memory](../.agents/skills/contract-memory/SKILL.md) for contract-memory work. Keep testable harness rules in existing checks. Use [decision-check](../templates/skills/decision-check/SKILL.md) in the existing PR review for changes that trigger the cause-proof rule in `AGENTS.md` or touch decision guidance or test enforcement. Include its result in that review.
 - Default budget: `AGENTS.md` up to 80 lines, each provider adapter up to 40 lines, total always-on guidance up to 160 lines.
 
 ## Suggestion Admission

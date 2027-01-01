@@ -8,6 +8,8 @@ Released HEB sections use `## vX.Y.Z - YYYY-MM-DD`; see `docs/releases.md` for t
 
 ### Template Changes
 
+- Put testable decisions in tests and route judgment rules through the existing PR review with the `decision-check` skill.
+
 ### Planner And Metadata
 
 ### Migration
