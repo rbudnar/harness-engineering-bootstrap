@@ -5,8 +5,8 @@ description: Check the final diff in the existing independent review when the re
 
 # Decision Check
 
-Have someone other than the author check the exact final head. Repeat after a head change.
+An independent reviewer checks the exact final head. Repeat after a head change.
 
-1. Run the rule lookup on old and new changed paths. Check the base for removed rules and checks. Read the matching records and any applicable always-read rule.
-2. Check for broken rules and weaker enforcement, including fixtures, skips, and CI wiring. For the cause-proof rule, look for proof of the cause in the existing change evidence.
-3. Report each broken rule and each looser rule or check on one line with its location. A looser rule waits for the owner. Report `none` when clear.
+1. Run `<rule-lookup-command> --base <merge-base> <paths...>` on old and new paths. Read matching records and always-read rules.
+2. Check for broken rules and weaker checks (fixtures, skips, CI wiring). Check the change description for cause proof.
+3. Report each broken or looser rule/check on one line with location, or `none`. Looser rules wait for the owner. End human PR reviews with `Rule review: clean`, `Rule review: blocked`, or `Rule review: loosened`.

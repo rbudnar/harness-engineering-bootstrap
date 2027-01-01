@@ -263,9 +263,11 @@ function collaboratorPermission(client, repo, login) {
   ], { allowError: true, defaultValue: 'none' }).trim() || 'none';
 }
 
-function isInboxCommentWakeup(client, repo, { action, issue, comment }) {
+function isInboxCommentWakeup(client, repo, { action, issue, comment, sender }) {
   if (!issue?.pull_request || !['created', 'edited'].includes(action)) return false;
-  if (comment?.user?.node_id === hostedRuleReviewerId && comment.body?.startsWith(hostedSummaryMarker)) return true;
+  if (comment?.user?.node_id === hostedRuleReviewerId && comment.body?.startsWith(hostedSummaryMarker)) {
+    return action === 'created' || sender?.node_id === hostedRuleReviewerId;
+  }
   return action === 'created' && comment?.body?.trim() === '/agent-inbox refresh'
     && ['admin', 'maintain', 'write'].includes(collaboratorPermission(client, repo, comment.user?.login));
 }
@@ -356,15 +358,13 @@ export function fetchInboxData(client, options) {
     prViewFields.join(','),
   ]);
 
-  let reviewThreads = [];
-  let reviews = [];
+  const reviewThreads = fetchReviewThreads(client, { owner, name, pr });
+  const reviews = fetchRestPages(client, `repos/${owner}/${name}/pulls/${pr}/reviews`);
   let issueComments = [];
   let ruleScope;
   try {
-    reviewThreads = fetchReviewThreads(client, { owner, name, pr });
-    reviews = fetchRestPages(client, `repos/${owner}/${name}/pulls/${pr}/reviews`);
     ruleScope = fetchRuleScope(repo, prView);
-    if (ruleScope.needed) issueComments = fetchRestPages(client, `repos/${owner}/${name}/issues/${pr}/comments`);
+    if (ruleScope.needed) issueComments = fetchIssueComments(client, { owner, name, pr });
   } catch {
     ruleScope = { error: 'Waiting: GitHub review evidence is unavailable' };
   }
@@ -450,6 +450,46 @@ export function fetchReviewThreads(client, { owner, name, pr }) {
   throw new Error('Refusing to fetch more than 100 pages of review threads');
 }
 
+export function fetchIssueComments(client, { owner, name, pr }) {
+  const query = `
+    query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+      repository(owner: $owner, name: $name) {
+        pullRequest(number: $number) {
+          comments(first: 100, after: $cursor) {
+            pageInfo { hasNextPage endCursor }
+            nodes {
+              body
+              lastEditedAt
+              author { login ... on Node { id } }
+              editor { ... on Node { id } }
+            }
+          }
+        }
+      }
+    }
+  `;
+
+  const nodes = [];
+  let cursor = null;
+  for (let pageNumber = 0; pageNumber < 100; pageNumber += 1) {
+    const args = [
+      'api', 'graphql', '-f', `query=${query}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${pr}`,
+    ];
+    if (cursor) args.push('-f', `cursor=${cursor}`);
+    const response = client.json(args);
+    const page = response?.data?.repository?.pullRequest?.comments
+      ?? response?.repository?.pullRequest?.comments;
+    if (response?.errors?.length || !Array.isArray(page?.nodes)
+      || page.nodes.some((node) => !node || !Object.hasOwn(node, 'editor'))
+      || typeof page.pageInfo?.hasNextPage !== 'boolean') throw new Error('Incomplete issue comments');
+    nodes.push(...page.nodes);
+    if (!page.pageInfo.hasNextPage) return nodes;
+    if (!page.pageInfo.endCursor || page.pageInfo.endCursor === cursor) throw new Error('Incomplete issue comment pagination');
+    cursor = page.pageInfo.endCursor;
+  }
+  throw new Error('Refusing to fetch more than 100 pages of issue comments');
+}
+
 export function fetchRestPages(client, path) {
   const rows = [];
   for (let page = 1; page <= 100; page += 1) {
@@ -483,7 +523,8 @@ function fetchRuleScope(repo, { baseRefOid: base, headRefOid: head } = {}) {
 }
 
 function completedHostedReview(comment, head) {
-  if (comment?.user?.node_id !== hostedRuleReviewerId) return false;
+  if (comment?.author?.id !== hostedRuleReviewerId || !comment.author.login) return false;
+  if (comment.editor === null ? Boolean(comment.lastEditedAt) : comment.editor?.id !== hostedRuleReviewerId) return false;
   const [marker, line] = (comment.body ?? '').split(/\r?\n/, 2);
   const state = /^<!-- codex-review-state:v1 (\{.*\}) -->$/.exec(line);
   if (marker !== hostedSummaryMarker || !state) return false;
@@ -530,14 +571,19 @@ function ruleReview({ ruleScope, reviewThreads, reviews, issueComments, prView }
       return { waiting: `Waiting: rule review blocked by ${review.user.login}` };
     }
     if (!['APPROVED', 'COMMENTED'].includes(review.state)) continue;
-    const settled = tag === 'Rule review: loosened' && review.node_id
-      && reviewThreads.some((thread) => thread.comments?.nodes?.[0]?.pullRequestReview?.id === review.node_id);
-    if (tag === 'Rule review: clean' || settled) ready ??= `${settled ? 'Rule review: settled' : tag} by ${review.user.login}`;
+    if (tag === 'Rule review: loosened') {
+      const settled = review.node_id
+        && reviewThreads.some((thread) => thread.comments?.nodes?.[0]?.pullRequestReview?.id === review.node_id);
+      if (!settled) return { waiting: `Waiting: rule loosening flagged by ${review.user.login}` };
+      ready ??= `Rule review: settled by ${review.user.login}`;
+    } else if (tag === 'Rule review: clean') {
+      ready ??= `${tag} by ${review.user.login}`;
+    }
   }
   if (ready) return { ready };
   const hosted = author.id !== hostedRuleReviewerId
     && issueComments?.find((comment) => completedHostedReview(comment, prView.headRefOid));
-  if (hosted) return { ready: `Rule review: completed by ${hosted.user.login}` };
+  if (hosted) return { ready: `Rule review: completed by ${hosted.author.login}` };
   return { waiting: 'Waiting: independent rule review. Ask for a review of this head.' };
 }
 
@@ -688,6 +734,7 @@ export function analyzeInbox(data, options = {}) {
   const inboxState = clean ? 'clean' : (agentAttention ? 'agent-attention' : 'waiting');
   const statusState = agentAttention ? 'failure' : (ruleWaiting ? 'pending' : 'success');
   const ruleReviewText = rules.waiting ?? rules.ready;
+  const finishedRuleReview = data.ruleScope?.needed === true ? rules.ready : null;
 
   return {
     kind: 'pr-agent-inbox',
@@ -703,7 +750,7 @@ export function analyzeInbox(data, options = {}) {
     agentAttention,
     inboxState,
     statusState,
-    statusDescription: (agentAttention ? null : (ruleWaiting || (clean && ruleReviewText)))
+    statusDescription: (agentAttention ? null : (ruleWaiting || finishedRuleReview || (clean && ruleReviewText)))
       || statusDescription({ clean, agentAttention, items }),
     ruleReview: options.reportRuleReview ? `Rule review (report only): ${ruleReviewText}` : ruleReviewText,
     items,

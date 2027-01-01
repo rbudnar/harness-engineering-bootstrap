@@ -247,9 +247,9 @@ Include:
 
 ### Decision Memory: `docs/decisions.md` or `docs/adr/`
 
-- Put one `RULE:` sentence in the test, lint rule, or constraint that holds it. Use its native file name and comment syntax. Add `WHY:` only when needed. See the check fail on a real bad case. Use parameters or the CI matrix for platform branches.
-- Put the part that needs judgment in one `RULE:` sentence in `docs/decisions.md` or an active ADR under `docs/adr/`. Keep existing IDs and index links. Remove the marker when a rule is superseded or fully enforced by a check.
-- A check covers its folder by default. If it reaches farther, list every applicable repository-relative file or directory on separate `COVERS:` lines after the rule. A decision rule always lists its paths. Use `.` for the whole repository.
+- Put one `RULE:` sentence in the test, lint rule, or constraint that holds it. Use its native file name and comment syntax. Add `WHY:` only when needed. See the check fail on a real bad case. Use parameters or the CI matrix for platform branches. A test runner, workflow, or shared test helper that a rule depends on carries `RULE:` too, or a decision rule covers it.
+- Put the part that needs judgment in one `RULE:` sentence in `docs/decisions.md` or an active ADR under `docs/adr/` or `docs/adrs/`. Keep existing IDs and index links. Remove the marker when a rule is superseded or fully enforced by a check.
+- A check covers its folder by default. List repository-relative paths on `COVERS:` lines when it reaches farther, lives in a test-only folder, or is a decision rule. Use `.` for the whole repository.
 - Extend the existing router when agents miss rules. For example, run `node scripts/harness-bootstrap-plan.mjs rules <paths...>`. The job launcher runs the lookup and puts the result in the job text. Check a real violation, a harmless change, and lookup time under two seconds at trial size.
 - If a rule or its check gets looser, wait for the owner. Keep this in the existing review. Use [decision-check](skills/decision-check/SKILL.md) only when there is no hosted reviewer.
 - To retire this approach, remove the lookup, its always-read instruction, and its status condition. Keep the ordinary checks.
@@ -830,9 +830,10 @@ Required `AGENTS.md` language:
 Use progressive disclosure: load context just in time, from broad route to narrow source. Before changing code:
 
 1. Read `docs/README.md`.
-2. Follow the task router or relevant index.
-3. Open only the specific decision, reference, data contract, repo contract, or generated artifact needed for the task.
-4. Prefer pointers, summaries, generated indexes, and targeted search results before loading long raw files.
+2. Run the repo's rule lookup before you plan or edit, for example `<rule-lookup-command> <paths...>`, quote the result in the plan, and rerun when scope grows.
+3. Follow the task router or relevant index.
+4. Open only the specific decision, reference, data contract, repo contract, or generated artifact needed for the task.
+5. Prefer pointers, summaries, generated indexes, and targeted search results before loading long raw files.
 
 Do not load broad documentation sets, full ADR archives, generated schemas, or large source files unless the task requires them.
 
@@ -883,8 +884,7 @@ Do not store durable project facts only in provider memory. Promote durable fact
 
 ## Harness Rules
 
-- Prove the cause before removing, bypassing, or adding a fallback around a worker, queue, cache, transaction, boundary, or check.
-- Run the rule lookup on your paths before you plan or edit. Quote the result in the plan. Run it again when the scope grows.
+- Prove the cause in the change description before removing, bypassing, or adding a fallback around a worker, queue, cache, transaction, boundary, or check.
 - Active decisions are current truth; deprecated/superseded decisions are history only.
 - For large or handoff-heavy work, use a checked-in execution plan only when durable coordination justifies it; give it an explicit retirement rule and retain it after closeout only for lasting value. Use scratchpads for temporary local reasoning.
 - If code changes user-visible behavior, commands, architecture, external semantics, review expectations, or reusable non-obvious patterns, update the relevant docs in the same PR.
@@ -895,7 +895,7 @@ Do not store durable project facts only in provider memory. Promote durable fact
 
 ## Code Review Rules
 
-- Run the rule lookup on old and new paths, including removals from the merge base. Report each broken or loosened rule or check as a separate P1 finding. Keep loosening threads open until they quote owner approval.
+- Run `<rule-lookup-command> --base <merge-base> <paths...>` on old and new paths. Report each broken or loosened rule or check as a separate P1 finding. Keep loosening threads open until they quote owner approval. Human rule reviews end with `Rule review: clean`, `Rule review: blocked`, or `Rule review: loosened`.
 ```
 
 ### `CLAUDE.md`
@@ -1281,9 +1281,7 @@ Add a harness validator that checks:
 - Required durable docs include freshness metadata when the repo enables metadata checks
 - Decision IDs are unique
 - Decision index exists and includes compact routing metadata when the repo has many or split decisions
-- Every active decision has status, area, applies-to, read-when, rule, and detail/anchor metadata when decision routing is enabled
 - Every ADR file is listed in the decision index, and every index detail link resolves
-- Decision router, if present, returns active decisions and does not route to deprecated/superseded decisions
 - Deprecated/superseded decisions are not referenced by active hard review rules
 - Every decision cited in the canonical review harness exists and is active
 - Tool-specific review adapters, if present, point back to the canonical review harness
@@ -1598,7 +1596,6 @@ Do not treat baseline imperfections as automatic blockers. The goal is to make t
 - [ ] Create or update `docs/README.md`
 - [ ] Create or update `docs/architecture.md`
 - [ ] Test rules where possible and keep residual judgment in `docs/decisions.md` or `docs/adr/`
-- [ ] Add a compact decision index with status, area, applies-to, read-when, rule, and detail/anchor fields
 - [ ] Route rules before work and through the existing independent review
 - [ ] Create or update `docs/testing.md`
 - [ ] For parsers, classifiers, planners, resolvers, migrations, command runners, or safety gates, define false-safe/false-blocking risks and a fixture matrix before review

@@ -5,6 +5,8 @@ import {
   defaultAttentionLabel,
   ensureLabel,
   fetchBranchProtection,
+  fetchInboxData,
+  fetchIssueComments,
   fetchReviewThreads,
   parseArgs,
   publishInboxSideEffects,
@@ -49,20 +51,29 @@ const ruleApproval = {
 };
 
 const hostedHead = 'a3f61af0f57807ed9b5b1573e635ebcdea85d682';
+const hostedBotUser = { login: 'chatgpt-codex-connector[bot]', node_id: 'BOT_kgDOC98s_g', type: 'Bot' };
 // GitHub issue comment header from PR #94.
-const hostedComment = {
-  user: { login: 'chatgpt-codex-connector[bot]', node_id: 'BOT_kgDOC98s_g', type: 'Bot' },
-  body: `<!-- codex-pull-request-review-summary -->
+const hostedBody = `<!-- codex-pull-request-review-summary -->
 <!-- codex-review-state:v1 {"code_review":{"commit_sha":"a3f61af0f57807ed9b5b1573e635ebcdea85d682","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"},"security_review":{"commit_sha":null,"has_any_findings":null,"has_unresolved_findings":null,"status":null}} -->
-`,
+`;
+const hostedComment = {
+  author: { login: 'chatgpt-codex-connector', id: 'BOT_kgDOC98s_g' },
+  editor: null,
+  lastEditedAt: null,
+  body: hostedBody,
 };
+const hostedWebhookComment = { user: hostedBotUser, body: hostedBody };
 
 for (const [name, comment, state] of [
   ['completed exact-head review', hostedComment, 'success'],
+  ['bot-edited exact-head review', { ...hostedComment, editor: { id: 'BOT_kgDOC98s_g' }, lastEditedAt: '2026-06-01T12:00:00Z' }, 'success'],
   ['resolved findings even if the summary still lists them', {
     ...hostedComment, body: hostedComment.body.replaceAll(':false', ':true'),
   }, 'success'],
-  ['copied comment from the author', { ...hostedComment, user: { node_id: 'U_author' } }, 'pending'],
+  ['copied comment from the author', { ...hostedComment, author: { login: 'author', id: 'U_author' } }, 'pending'],
+  ['summary edited by another user', { ...hostedComment, editor: { id: 'U_author' }, lastEditedAt: '2026-06-01T12:00:00Z' }, 'pending'],
+  ['summary edited by deleted actor', { ...hostedComment, editor: null, lastEditedAt: '2026-06-01T12:00:00Z' }, 'pending'],
+  ['summary missing editor metadata', { author: hostedComment.author, body: hostedComment.body }, 'pending'],
   ['unknown summary version', { ...hostedComment, body: hostedComment.body.replace(':v1 ', ':v2 ') }, 'pending'],
   ['stale head', { ...hostedComment, body: hostedComment.body.replace(hostedHead, '05f1968b2a71a904ea349aada7d5be0ff56be8a4') }, 'pending'],
   ['missing field', { ...hostedComment, body: hostedComment.body.replace(',"has_unresolved_findings":false', '') }, 'pending'],
@@ -133,15 +144,130 @@ test('a human loosening review counts after its own finding is resolved', () => 
   assert.equal(analyzeInbox(input).statusState, 'failure');
 });
 
-test('a human loosening tag does not mask an already completed exact-head hosted review', () => {
-  const result = analyzeInbox(data({
+test('an unsettled human loosening review waits even when another reviewer or hosted review said clean', () => {
+  const hostedAndLoosened = analyzeInbox(data({
     prView: { headRefOid: hostedHead, author: { login: 'author', id: 'U_author' } },
     ruleScope: { needed: true }, issueComments: [hostedComment],
     reviews: [{ ...ruleApproval, commit_id: hostedHead, body: 'Rule review: loosened' }],
     reviewThreads: [thread({ isResolved: true, body: '[P1] Loosened rule check' })],
   }));
-  assert.equal(result.statusState, 'success');
-  assert.match(result.ruleReview, /completed by chatgpt-codex-connector/);
+  assert.equal(hostedAndLoosened.statusState, 'pending');
+  assert.match(hostedAndLoosened.ruleReview, /loosening flagged by reviewer/i);
+
+  const cleanAndLoosened = analyzeInbox(data({
+    prView: { author: { login: 'author', id: 'U_author' } },
+    ruleScope: { needed: true },
+    reviews: [
+      ruleApproval,
+      {
+        ...ruleApproval, id: 11, node_id: 'PRR_second',
+        user: { login: 'second-reviewer', node_id: 'U_second', type: 'User' },
+        body: 'Rule review: loosened',
+      },
+    ],
+  }));
+  assert.equal(cleanAndLoosened.statusState, 'pending');
+  assert.match(cleanAndLoosened.ruleReview, /loosening flagged by second-reviewer/i);
+});
+
+test('fetchInboxData fails the run when review thread or review fetches fail', () => {
+  const basePrView = {
+    number: 60, author: { login: 'author', id: 'U_author' },
+    baseRefName: 'main', baseRefOid: 'a'.repeat(40), headRefOid: 'b'.repeat(40),
+  };
+  assert.throws(() => fetchInboxData({
+    json(args) {
+      if (args[0] === 'pr' && args[1] === 'view') return basePrView;
+      if (args.includes('graphql')) throw new Error('GraphQL 502');
+      return [];
+    },
+  }, { repo: 'owner/repo', pr: 60 }), /GraphQL 502/);
+
+  assert.throws(() => fetchInboxData({
+    json(args) {
+      if (args[0] === 'pr' && args[1] === 'view') return basePrView;
+      if (args.includes('graphql')) {
+        return { data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } };
+      }
+      if (args.some((arg) => String(arg).includes('/pulls/60/reviews'))) throw new Error('REST 502');
+      return [];
+    },
+  }, { repo: 'owner/repo', pr: 60 }), /REST 502/);
+});
+
+test('hosted summary edited by a non-bot editor is rejected and edited wakeups require the bot as sender', () => {
+  const editedByAuthor = analyzeInbox(data({
+    prView: { headRefOid: hostedHead, author: { login: 'author', id: 'U_author' } },
+    ruleScope: { needed: true },
+    issueComments: [{
+      author: { login: 'chatgpt-codex-connector', id: 'BOT_kgDOC98s_g' },
+      editor: { id: 'U_author' },
+      body: hostedComment.body,
+    }],
+  }));
+  assert.equal(editedByAuthor.statusState, 'pending');
+  assert.match(editedByAuthor.ruleReview, /ask for a review of this head/i);
+
+  const client = {
+    json() { return { number: 72, state: 'OPEN' }; },
+    text() { return 'admin'; },
+  };
+  const spoofedEdit = {
+    repo: 'owner/repo',
+    eventName: 'issue_comment',
+    eventPath: 'unused-with-eventPayload',
+    eventPayload: {
+      action: 'edited',
+      issue: { number: 72, pull_request: {} },
+      comment: hostedWebhookComment,
+      sender: { login: 'author', node_id: 'U_author' },
+    },
+  };
+  assert.deepEqual(resolveInboxTargets(client, spoofedEdit), []);
+  assert.equal(validateInboxTarget(client, spoofedEdit, 72), false);
+
+  const fetched = fetchIssueComments(fakeClient({
+    responses: {
+      graphql: {
+        data: {
+          repository: {
+            pullRequest: {
+              comments: {
+                pageInfo: { hasNextPage: false, endCursor: null },
+                nodes: [hostedComment],
+              },
+            },
+          },
+        },
+      },
+    },
+  }), { owner: 'owner', name: 'repo', pr: 1 });
+  assert.deepEqual(fetched, [hostedComment]);
+});
+
+test('status description names the reviewer whenever a needed rule review finished even while waiting on other gates', () => {
+  const hostedWaiting = analyzeInbox(data({
+    prView: {
+      headRefOid: hostedHead,
+      author: { login: 'author', id: 'U_author' },
+      reviewDecision: 'REVIEW_REQUIRED',
+    },
+    ruleScope: { needed: true },
+    issueComments: [hostedComment],
+  }));
+  assert.equal(hostedWaiting.statusState, 'success');
+  assert.match(hostedWaiting.statusDescription, /chatgpt-codex-connector/);
+
+  const humanWaiting = analyzeInbox(data({
+    prView: {
+      author: { login: 'author', id: 'U_author' },
+      reviewDecision: 'REVIEW_REQUIRED',
+    },
+    ruleScope: { needed: true },
+    reviews: [ruleApproval],
+  }));
+  assert.equal(humanWaiting.statusState, 'success');
+  assert.match(humanWaiting.statusDescription, /reviewer/);
 });
 
 for (const [name, input, state, reason] of [
@@ -155,7 +281,7 @@ for (const [name, input, state, reason] of [
   ['clean', { reviews: [ruleApproval] }, 'success', /reviewer/],
   ['unaffiliated review', { reviews: [{ ...ruleApproval, author_association: 'NONE' }] }, 'pending', /independent rule review/],
   ['hosted reviewer cannot use the human tag', { reviews: [{ ...ruleApproval,
-    user: hostedComment.user }] }, 'pending', /ask for a review of this head/i],
+    user: hostedBotUser }] }, 'pending', /ask for a review of this head/i],
   ['nothing to check', { ruleScope: { needed: false } }, 'success', /no rules need review/i],
   ['reviewer results out of order', { reviews: [{ ...ruleApproval, id: 11,
     submitted_at: '2026-06-01T12:00:00Z', body: 'Rule review: blocked' }, ruleApproval] }, 'pending', /blocked/],
@@ -846,13 +972,15 @@ test('issue comment admission defaults to no permission when collaborator lookup
   }), []);
 });
 
-for (const [action, comment, admitted] of [
-  ['created', hostedComment, true],
-  ['edited', hostedComment, true],
-  ['edited', { ...hostedComment, user: { login: 'author', node_id: 'U_author' } }, false],
-  ['edited', { body: '/agent-inbox refresh', user: { login: 'author' } }, false],
+for (const [action, comment, sender, admitted] of [
+  ['created', hostedWebhookComment, hostedBotUser, true],
+  ['edited', hostedWebhookComment, hostedBotUser, true],
+  ['edited', hostedWebhookComment, { login: 'author', node_id: 'U_author' }, false],
+  ['edited', hostedWebhookComment, undefined, false],
+  ['edited', { ...hostedWebhookComment, user: { login: 'author', node_id: 'U_author' } }, hostedBotUser, false],
+  ['edited', { body: '/agent-inbox refresh', user: { login: 'author' } }, { login: 'author', node_id: 'U_author' }, false],
 ]) {
-  test(`issue comment ${action} from ${comment.user.login} with ${admitted ? 'valid' : 'invalid'} wakeup`, () => {
+  test(`issue comment ${action} from ${comment.user.login} (sender ${sender?.login ?? 'none'}) with ${admitted ? 'valid' : 'invalid'} wakeup`, () => {
     const client = {
       json() { return { number: 72, state: 'OPEN' }; },
       text() { return 'admin'; },
@@ -861,7 +989,7 @@ for (const [action, comment, admitted] of [
       repo: 'owner/repo',
       eventName: 'issue_comment',
       eventPath: 'unused-with-eventPayload',
-      eventPayload: { action, issue: { number: 72, pull_request: {} }, comment },
+      eventPayload: { action, issue: { number: 72, pull_request: {} }, comment, sender },
     };
     assert.deepEqual(resolveInboxTargets(client, options), admitted ? [{ pr: 72 }] : []);
     assert.equal(validateInboxTarget(client, options, 72), admitted);

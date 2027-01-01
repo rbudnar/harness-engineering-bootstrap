@@ -18,12 +18,12 @@ This repo maintains the Harness Engineering Bootstrap template. Dogfood it as an
 - New optional template guidance must include trigger evidence, a smaller-control check, a validation signal, and a retirement or revisit rule.
 - Template rule changes must update `docs/dogfooding.md` or `scripts/template-fitness.mjs` in the same PR when the new rule changes how this repo should dogfood the template.
 - Reject additions that merely make the template more comprehensive without improving routing, enforcement, or context economy.
-- Prove the cause before removing, bypassing, or adding a fallback around a worker, queue, cache, transaction, boundary, or check.
+- Prove the cause in the change description before removing, bypassing, or adding a fallback around a worker, queue, cache, transaction, boundary, or check.
 - Update `CHANGELOG.md` for user-facing template changes.
 
 ## Code Review Rules
 
-- Run the rule lookup on old and new paths, including removals from the merge base. Report each broken or loosened rule or check as a separate P1 finding. Keep loosening threads open until they quote owner approval.
+- Run `node scripts/harness-bootstrap-plan.mjs rules --base <merge-base> <paths...>` on old and new paths. Report each broken or loosened rule or check as a separate P1 finding. Keep loosening threads open until they quote owner approval.
 
 ## Checks
 

@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { posix } from 'node:path';
 
 const marker = '^[[:space:][:punct:]]*(RULE|COVERS|WHY):';
 
@@ -14,11 +15,15 @@ export function ruleGit(cwd, args, emptyStatus) {
 }
 
 function decisionRecord(file) {
-  return file === 'docs/decisions.md' || (file.startsWith('docs/adr/') && file.endsWith('.md'));
+  return /(?:^|\/)docs\/(?:decisions\.md|adrs?\/.+\.md)$/.test(file);
 }
 
 function folder(file) {
   return file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '.';
+}
+
+function testOnlyFolder(file) {
+  return folder(file).split('/').some((part) => /^(?:test|tests|__tests__|spec)$/i.test(part));
 }
 
 function repoPath(value) {
@@ -29,38 +34,69 @@ function repoPath(value) {
   return path;
 }
 
+function queryPath(prefix, value) {
+  const raw = process.platform === 'win32' ? value.replaceAll('\\', '/') : value;
+  if (!raw || /^[a-z]:|^\//i.test(raw)) throw new Error(`Expected a repository-relative path: ${value}`);
+  return repoPath(posix.normalize(`${prefix}${raw}`));
+}
+
 function readRules(root, revision) {
   const tree = revision ? [revision] : [];
   const matches = ruleGit(root, ['grep', '-n', '-z', '-I', '-E', '-e', marker, ...tree, '--'], 1);
   const rules = [];
+  const errors = [];
+  const errorFiles = new Set();
+  const fail = (file, line, message) => {
+    errors.push(`${file}:${line}: ${message}`);
+    errorFiles.add(file);
+  };
   let tracked;
+  let active = null;
   let lastLine = 0;
   for (const [, source, number, contents] of matches.matchAll(/([^\0]+)\0(\d+)\0([^\n]*)\n/g)) {
     const file = revision ? source.slice(revision.length + 1) : source;
     const line = Number(number);
     const [, kind, raw] = contents.trimEnd().match(/^[\s\p{P}\p{S}]*(RULE|COVERS|WHY):(.*)$/u);
     const value = raw.trim().replace(/\s*(?:\*\/|-->)$/, '').trim();
-    const previous = rules.at(-1);
     if (kind === 'RULE') {
-      if (!value) throw new Error(`${file}:${line}: Empty RULE`);
-      rules.push({ file, line, sentence: value, reviewer: decisionRecord(file), scopes: [] });
-    } else if (kind === 'COVERS') {
-      if (previous?.file !== file || line !== lastLine + 1) {
-        throw new Error(`${file}:${line}: COVERS must follow its RULE`);
+      if (!value) {
+        active = null;
+        lastLine = 0;
+        continue;
       }
-      const scope = repoPath(value);
-      tracked ??= trackedPaths(root, revision);
-      if (!tracked.has(scope)) throw new Error(`${file}:${line}: COVERS ${scope} matches nothing`);
-      previous.scopes.push(scope);
+      active = { file, line, sentence: value, reviewer: decisionRecord(file), scopes: [], explicit: false };
+      rules.push(active);
+      lastLine = line;
+    } else if (active?.file === file && line === lastLine + 1) {
+      if (kind === 'COVERS') {
+        active.explicit = true;
+        try {
+          const scope = repoPath(value);
+          tracked ??= trackedPaths(root, revision);
+          if (!tracked.has(scope)) fail(file, line, `COVERS ${scope} matches nothing`);
+          else active.scopes.push(scope);
+        } catch (error) {
+          fail(file, line, error.message);
+        }
+      }
+      lastLine = line;
+    } else {
+      active = null;
+      lastLine = 0;
     }
-    lastLine = kind === 'WHY' && (previous?.file !== file || line !== lastLine + 1) ? 0 : line;
   }
+  const valid = [];
   for (const rule of rules) {
-    if (rule.scopes.length) continue;
-    if (rule.reviewer) throw new Error(`${rule.file}:${rule.line}: Decision RULE needs COVERS`);
-    rule.scopes.push(folder(rule.file));
+    if (!rule.scopes.length && !rule.explicit) {
+      if (rule.reviewer || testOnlyFolder(rule.file)) {
+        fail(rule.file, rule.line, `${rule.reviewer ? 'Decision' : 'Test-folder'} RULE needs explicit scope; add COVERS:`);
+        continue;
+      }
+      rule.scopes.push(folder(rule.file));
+    }
+    if (rule.scopes.length) valid.push(rule);
   }
-  return rules;
+  return { rules: valid, errors, errorFiles };
 }
 
 function trackedPaths(root, revision) {
@@ -75,17 +111,33 @@ function trackedPaths(root, revision) {
 
 function covers(rule, paths) {
   return paths.some((path) => rule.scopes.some((scope) => (
-    scope === '.' || path === scope || path.startsWith(`${scope}/`) || scope.startsWith(`${path}/`)
+    path === '.' || scope === '.' || path === scope || path.startsWith(`${scope}/`) || scope.startsWith(`${path}/`)
   )));
 }
 
-export function lookupRules(cwd, paths) {
-  const root = ruleGit(cwd, ['rev-parse', '--show-toplevel']).trimEnd();
-  const queries = paths.map((path) => repoPath(process.platform === 'win32' ? path.replaceAll('\\', '/') : path));
-  const found = readRules(root).filter((rule) => covers(rule, queries) || queries.includes(rule.file));
-  return found.map(({ file, line, sentence, reviewer }) => (
-    `${sentence} (${file}:${line}, held by ${reviewer ? 'reviewer' : 'test'})`
-  ));
+function formatRule({ file, line, sentence, reviewer }, removed = false) {
+  return `${sentence} (${file}:${line}, held by ${reviewer ? 'reviewer' : 'test'}${removed ? ', removed from base' : ''})`;
+}
+
+export function lookupRules(cwd, paths, { base } = {}) {
+  const [root, prefix = ''] = ruleGit(cwd, ['rev-parse', '--show-toplevel', '--show-prefix']).split(/\r?\n/);
+  const queries = paths.map((path) => queryPath(prefix, path));
+  const current = readRules(root);
+  const matches = (rule) => covers(rule, queries)
+    || queries.some((query) => rule.file === query || rule.file.startsWith(`${query}/`));
+  const found = current.rules.filter(matches);
+  const output = found.map((rule) => formatRule(rule));
+  if (base) {
+    if (base.startsWith('-')) throw new Error(`Invalid base revision: ${base}`);
+    const fork = ruleGit(root, ['merge-base', base, 'HEAD']).trim();
+    const present = new Set(found.map((rule) => `${rule.file}\0${rule.sentence}`));
+    for (const rule of readRules(root, fork).rules) {
+      if (matches(rule) && !present.has(`${rule.file}\0${rule.sentence}`)) {
+        output.push(formatRule(rule, true));
+      }
+    }
+  }
+  return { rules: output, errors: current.errors };
 }
 
 export function ruleReviewNeeded(root, base, head) {
@@ -93,8 +145,11 @@ export function ruleReviewNeeded(root, base, head) {
   const paths = ruleGit(root, ['diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', fork, head, '--'])
     .split('\0').filter(Boolean);
   const changed = new Set(paths);
-  const rules = [...readRules(root, fork), ...readRules(root, head)];
-  return paths.some(decisionRecord) || rules.some((rule) => (
-    changed.has(rule.file) || (rule.reviewer && covers(rule, paths))
-  ));
+  const headRules = readRules(root, head);
+  if (headRules.errors.length) throw new Error(headRules.errors.join('\n'));
+  const forkRules = readRules(root, fork);
+  const rules = [...forkRules.rules, ...headRules.rules];
+  return paths.some(decisionRecord)
+    || [...forkRules.errorFiles].some((file) => changed.has(file))
+    || rules.some((rule) => changed.has(rule.file) || (rule.reviewer && covers(rule, paths)));
 }
