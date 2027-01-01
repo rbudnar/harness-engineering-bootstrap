@@ -39,27 +39,123 @@ test('unresolved outdated review thread still blocks until resolved', () => {
 
   assert.equal(result.clean, false);
   assert.equal(result.agentAttention, true);
-  assert.equal(result.statusState, 'pending');
+  assert.equal(result.statusState, 'failure');
   assert.equal(result.items[0].kind, 'review_thread');
 });
 
 const ruleApproval = {
-  id: 10, commit_id: 'abc123', user: { login: 'reviewer', node_id: 'U_reviewer' },
+  id: 10, node_id: 'PRR_review', commit_id: 'abc123', user: { login: 'reviewer', node_id: 'U_reviewer', type: 'User' },
   submitted_at: '2026-06-01T11:00:00Z', state: 'COMMENTED', body: 'Rule review: clean', author_association: 'COLLABORATOR',
 };
 
+const hostedHead = 'a3f61af0f57807ed9b5b1573e635ebcdea85d682';
+// GitHub issue comment header from PR #94.
+const hostedComment = {
+  user: { login: 'chatgpt-codex-connector[bot]', node_id: 'BOT_kgDOC98s_g', type: 'Bot' },
+  body: `<!-- codex-pull-request-review-summary -->
+<!-- codex-review-state:v1 {"code_review":{"commit_sha":"a3f61af0f57807ed9b5b1573e635ebcdea85d682","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"},"security_review":{"commit_sha":null,"has_any_findings":null,"has_unresolved_findings":null,"status":null}} -->
+`,
+};
+
+for (const [name, comment, state] of [
+  ['completed exact-head review', hostedComment, 'success'],
+  ['resolved findings even if the summary still lists them', {
+    ...hostedComment, body: hostedComment.body.replaceAll(':false', ':true'),
+  }, 'success'],
+  ['copied comment from the author', { ...hostedComment, user: { node_id: 'U_author' } }, 'pending'],
+  ['unknown summary version', { ...hostedComment, body: hostedComment.body.replace(':v1 ', ':v2 ') }, 'pending'],
+  ['stale head', { ...hostedComment, body: hostedComment.body.replace(hostedHead, '05f1968b2a71a904ea349aada7d5be0ff56be8a4') }, 'pending'],
+  ['missing field', { ...hostedComment, body: hostedComment.body.replace(',"has_unresolved_findings":false', '') }, 'pending'],
+  ['in-progress review', { ...hostedComment, body: hostedComment.body.replace('"completed"', '"in_progress"') }, 'pending'],
+  ['invalid state JSON', { ...hostedComment, body: hostedComment.body.replace('"code_review"', 'code_review') }, 'pending'],
+]) {
+  test(`hosted rule review with ${name}`, () => {
+    const result = analyzeInbox(data({
+      prView: { headRefOid: hostedHead, author: { login: 'author', id: 'U_author' } },
+      ruleScope: { needed: true }, issueComments: [comment],
+    }));
+    assert.equal(result.statusState, state);
+    assert.match(result.ruleReview, state === 'success' ? /chatgpt-codex-connector/ : /ask for a review of this head/i);
+  });
+}
+
+test('a failed required check takes priority over waiting for a rule review', () => {
+  const result = analyzeInbox(data({
+    ruleScope: { needed: true },
+    prView: {
+      author: { login: 'author', id: 'U_author' },
+      statusCheckRollup: [{ name: 'CI', conclusion: 'FAILURE' }],
+    },
+  }), { requiredChecks: ['CI'] });
+  assert.equal(result.statusState, 'failure');
+  assert.match(result.ruleReview, /ask for a review of this head/i);
+});
+
+test('report-only rule review is visible without blocking the inbox', () => {
+  const input = data({ ruleScope: { needed: true }, prView: { author: { login: 'author', id: 'U_author' } } });
+  const options = parseArgs(['--report-rule-review']);
+  const result = analyzeInbox(input, options);
+  assert.equal(result.statusState, 'success');
+  assert.equal(result.clean, true);
+  assert.match(renderMarkdown(result), /report only.*ask for a review of this head/i);
+  const lookupError = analyzeInbox({ ...input, ruleScope: { error: 'Rule lookup unavailable' } }, options);
+  assert.equal(lookupError.statusState, 'success');
+  assert.match(lookupError.ruleReview, /report only.*lookup unavailable/i);
+  assert.equal(analyzeInbox({ ...input, reviewThreads: [thread()] }, options).statusState, 'failure');
+});
+
+test('an open loosening finding blocks until its thread is resolved', () => {
+  const input = data({
+    prView: { headRefOid: hostedHead, author: { login: 'author', id: 'U_author' } },
+    ruleScope: { needed: true }, issueComments: [hostedComment],
+    reviewThreads: [thread({ body: '[P1] Loosened rule check' })],
+  });
+  assert.equal(analyzeInbox(input).statusState, 'failure');
+  assert.equal(analyzeInbox({
+    ...input, reviewThreads: [thread({ isResolved: true, body: '[P1] Loosened rule check' })],
+  }).statusState, 'success');
+});
+
+test('a human loosening review counts after its own finding is resolved', () => {
+  const finding = thread({ isResolved: true, body: '[P1] Loosened rule check' });
+  const firstComment = finding.comments.nodes[0];
+  const input = data({
+    prView: { author: { login: 'author', id: 'U_author' } },
+    ruleScope: { needed: true }, reviews: [{ ...ruleApproval, body: 'Rule review: loosened' }],
+    reviewThreads: [finding],
+  });
+  assert.equal(analyzeInbox(input).statusState, 'pending');
+  firstComment.pullRequestReview = { id: 'PRR_other' };
+  assert.equal(analyzeInbox(input).statusState, 'pending');
+  firstComment.pullRequestReview = { id: ruleApproval.node_id };
+  assert.equal(analyzeInbox(input).statusState, 'success');
+  finding.isResolved = false;
+  assert.equal(analyzeInbox(input).statusState, 'failure');
+});
+
+test('a human loosening tag does not mask an already completed exact-head hosted review', () => {
+  const result = analyzeInbox(data({
+    prView: { headRefOid: hostedHead, author: { login: 'author', id: 'U_author' } },
+    ruleScope: { needed: true }, issueComments: [hostedComment],
+    reviews: [{ ...ruleApproval, commit_id: hostedHead, body: 'Rule review: loosened' }],
+    reviewThreads: [thread({ isResolved: true, body: '[P1] Loosened rule check' })],
+  }));
+  assert.equal(result.statusState, 'success');
+  assert.match(result.ruleReview, /completed by chatgpt-codex-connector/);
+});
+
 for (const [name, input, state, reason] of [
-  ['no review', {}, 'pending', /independent rule review/],
-  ['review of an old head', { reviews: [{ ...ruleApproval, commit_id: 'old' }] }, 'pending', /independent rule review/],
-  ['open thread', { reviews: [ruleApproval], reviewThreads: [thread()] }, 'pending', /open review thread/],
-  ['author’s own claim', { reviews: [{ ...ruleApproval, user: { login: 'author', node_id: 'U_author' } }] }, 'pending', /independent rule review/],
-  ['author renamed their login', { reviews: [{ ...ruleApproval, user: { login: 'old-author', node_id: 'U_author' } }] }, 'pending', /independent rule review/],
+  ['no review', {}, 'pending', /ask for a review of this head/i],
+  ['review of an old head', { reviews: [{ ...ruleApproval, commit_id: 'old' }] }, 'pending', /ask for a review of this head/i],
+  ['open thread', { reviews: [ruleApproval], reviewThreads: [thread()] }, 'failure', /open review thread/],
+  ['author’s own claim', { reviews: [{ ...ruleApproval, user: { ...ruleApproval.user, login: 'author', node_id: 'U_author' } }] }, 'pending', /independent rule review/],
+  ['author renamed their login', { reviews: [{ ...ruleApproval, user: { ...ruleApproval.user, login: 'old-author', node_id: 'U_author' } }] }, 'pending', /independent rule review/],
   ['missing author node ID', { reviews: [ruleApproval], prView: { author: { login: 'author' } } }, 'pending', /evidence unavailable/],
   ['missing reviewer node ID', { reviews: [{ ...ruleApproval, user: { login: 'reviewer' } }] }, 'pending', /incomplete reviewer identity/],
   ['clean', { reviews: [ruleApproval] }, 'success', /reviewer/],
   ['unaffiliated review', { reviews: [{ ...ruleApproval, author_association: 'NONE' }] }, 'pending', /independent rule review/],
-  ['configured hosted review', { reviews: [{ ...ruleApproval, author_association: 'NONE',
-    user: { login: 'hosted-reviewer[bot]', node_id: 'BOT_kgDOC98s_g' } }] }, 'success', /hosted-reviewer/],
+  ['hosted reviewer cannot use the human tag', { reviews: [{ ...ruleApproval,
+    user: hostedComment.user }] }, 'pending', /ask for a review of this head/i],
   ['nothing to check', { ruleScope: { needed: false } }, 'success', /no rules need review/i],
   ['reviewer results out of order', { reviews: [{ ...ruleApproval, id: 11,
     submitted_at: '2026-06-01T12:00:00Z', body: 'Rule review: blocked' }, ruleApproval] }, 'pending', /blocked/],
@@ -67,23 +163,22 @@ for (const [name, input, state, reason] of [
     submitted_at: '2026-06-01T12:00:00Z', commit_id: 'old', body: 'Rule review: blocked' }] }, 'success', /reviewer/],
   ['unqualified approval', { reviews: [{ ...ruleApproval, state: 'APPROVED', body: '' }] }, 'pending', /independent rule review/],
   ['unqualified approval after a blocker', { reviews: [ruleApproval, {
-    ...ruleApproval, id: 11, user: { login: 'second-reviewer', node_id: 'U_second' }, body: 'Rule review: blocked',
+    ...ruleApproval, id: 11, user: { ...ruleApproval.user, login: 'second-reviewer', node_id: 'U_second' }, body: 'Rule review: blocked',
   }, {
-    ...ruleApproval, id: 12, user: { login: 'second-reviewer', node_id: 'U_second' }, state: 'APPROVED', body: '',
+    ...ruleApproval, id: 12, user: { ...ruleApproval.user, login: 'second-reviewer', node_id: 'U_second' }, state: 'APPROVED', body: '',
   }] }, 'pending', /blocked/],
   ['unavailable lookup', { reviews: [ruleApproval], ruleScope: { error: 'Rule lookup unavailable' } }, 'pending', /lookup unavailable/],
-  ['looser rule', { reviews: [{ ...ruleApproval, body: 'Rule review: loosened' }] }, 'pending', /owner/],
-  ['owner disposition', { reviews: [{ ...ruleApproval, body: 'Rule review: loosened' }, {
-    ...ruleApproval, id: 11, submitted_at: '2026-06-01T12:00:00Z', user: { login: 'owner', node_id: 'U_owner' },
+  ['legacy owner tag cannot clear a loosening finding', { reviewThreads: [thread()], reviews: [{ ...ruleApproval, body: 'Rule review: loosened' }, {
+    ...ruleApproval, id: 11, submitted_at: '2026-06-01T12:00:00Z', user: { ...ruleApproval.user, login: 'owner', node_id: 'U_owner' },
     author_association: 'OWNER', body: 'Rule review: owner approved',
-  }] }, 'success', /owner/],
+  }] }, 'failure', /open review thread/],
 ]) {
   test(`rule status with ${name}`, () => {
     const result = analyzeInbox(data({
       prView: { author: { login: 'author', id: 'U_author' } }, ruleScope: { needed: true }, ...input,
     }));
     assert.equal(result.statusState, state);
-    assert.match(result.statusDescription, reason);
+    assert.match(result.ruleReview, reason);
   });
 }
 
@@ -744,11 +839,34 @@ test('issue comment admission defaults to no permission when collaborator lookup
     eventName: 'issue_comment',
     eventPath: 'unused-with-eventPayload',
     eventPayload: {
+      action: 'created',
       issue: { number: 72, pull_request: {} },
       comment: { body: '/agent-inbox refresh', user: { login: 'outside-user' } },
     },
   }), []);
 });
+
+for (const [action, comment, admitted] of [
+  ['created', hostedComment, true],
+  ['edited', hostedComment, true],
+  ['edited', { ...hostedComment, user: { login: 'author', node_id: 'U_author' } }, false],
+  ['edited', { body: '/agent-inbox refresh', user: { login: 'author' } }, false],
+]) {
+  test(`issue comment ${action} from ${comment.user.login} with ${admitted ? 'valid' : 'invalid'} wakeup`, () => {
+    const client = {
+      json() { return { number: 72, state: 'OPEN' }; },
+      text() { return 'admin'; },
+    };
+    const options = {
+      repo: 'owner/repo',
+      eventName: 'issue_comment',
+      eventPath: 'unused-with-eventPayload',
+      eventPayload: { action, issue: { number: 72, pull_request: {} }, comment },
+    };
+    assert.deepEqual(resolveInboxTargets(client, options), admitted ? [{ pr: 72 }] : []);
+    assert.equal(validateInboxTarget(client, options, 72), admitted);
+  });
+}
 
 test('workflow_run admission rejects a signal whose payload workflow ID is not canonical', () => {
   const client = {

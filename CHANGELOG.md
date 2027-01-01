@@ -8,7 +8,7 @@ Released HEB sections use `## vX.Y.Z - YYYY-MM-DD`; see `docs/releases.md` for t
 
 ### Template Changes
 
-- Put testable rules in their checks and keep decision records for rules that need judgment. Look up rules by path before work and use the existing independent review for judgment rules and changes to rule enforcement.
+- Put testable rules in their checks and route judgment rules by path. Accept exact-head hosted or human rule review, with report-only rule state for repositories without an independent reviewer.
 
 ### Planner And Metadata
 

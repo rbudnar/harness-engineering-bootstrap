@@ -67,6 +67,17 @@ test('ordinary code changes need no rule review when only a test-held rule cover
   assert.equal(ruleReviewNeeded(cwd, base, commit(cwd)), false);
 });
 
+test('rule review ignores rule changes made only on the newer base', (t) => {
+  const cwd = repository(t);
+  const fork = commit(cwd);
+  writeFileSync(join(cwd, 'go/retry.go'), 'package retry\n// ordinary code change\n');
+  const head = commit(cwd);
+  execFileSync('git', ['checkout', '-q', '--detach', fork], { cwd });
+  writeFileSync(join(cwd, 'docs/decisions.md'), 'RULE: Updated only on base.\nCOVERS: deps.lock\n');
+  const newerBase = commit(cwd);
+  assert.equal(ruleReviewNeeded(cwd, newerBase, head), false);
+});
+
 test('a touched judgment scope and a removed rule check each need rule review', (t) => {
   const cwd = repository(t);
   const base = commit(cwd);

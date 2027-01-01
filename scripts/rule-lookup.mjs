@@ -89,10 +89,11 @@ export function lookupRules(cwd, paths) {
 }
 
 export function ruleReviewNeeded(root, base, head) {
-  const paths = ruleGit(root, ['diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', base, head, '--'])
+  const fork = ruleGit(root, ['merge-base', base, head]).trim();
+  const paths = ruleGit(root, ['diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', fork, head, '--'])
     .split('\0').filter(Boolean);
   const changed = new Set(paths);
-  const rules = [...readRules(root, base), ...readRules(root, head)];
+  const rules = [...readRules(root, fork), ...readRules(root, head)];
   return paths.some(decisionRecord) || rules.some((rule) => (
     changed.has(rule.file) || (rule.reviewer && covers(rule, paths))
   ));

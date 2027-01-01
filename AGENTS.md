@@ -21,9 +21,9 @@ This repo maintains the Harness Engineering Bootstrap template. Dogfood it as an
 - Prove the cause before removing, bypassing, or adding a fallback around a worker, queue, cache, transaction, boundary, or check.
 - Update `CHANGELOG.md` for user-facing template changes.
 
-## Review
+## Code Review Rules
 
-- Run the rule lookup on old and new changed paths in the existing independent review. Check the base for removals. Report broken rules and loosened rules or checks, one per line. A looser rule waits for the owner.
+- Run the rule lookup on old and new paths, including removals from the merge base. Report each broken or loosened rule or check as a separate P1 finding. Keep loosening threads open until they quote owner approval.
 
 ## Checks
 

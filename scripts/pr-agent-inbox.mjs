@@ -11,6 +11,7 @@ export const stickyMarker = '<!-- agent-inbox:v1 -->';
 export const defaultStatusContext = 'agent-inbox-clean';
 export const defaultAttentionLabel = 'agent-attention';
 const hostedRuleReviewerId = 'BOT_kgDOC98s_g';
+const hostedSummaryMarker = '<!-- codex-pull-request-review-summary -->';
 export const canonicalWorkflowRunProducers = Object.freeze({
   signal: Object.freeze({
     name: 'PR Agent Inbox Signal',
@@ -90,6 +91,8 @@ export function parseArgs(argv = process.argv.slice(2)) {
       options.assertClean = true;
     } else if (arg === '--assert-no-agent-attention') {
       options.assertNoAgentAttention = true;
+    } else if (arg === '--report-rule-review') {
+      options.reportRuleReview = true;
     } else if (arg === '--refresh') {
       options.refresh = true;
     } else if (arg === '--update-comment') {
@@ -163,6 +166,7 @@ export function helpText() {
     '  --assert-clean          Exit nonzero when normalized clean=false.',
     '  --assert-no-agent-attention',
     '                          Exit nonzero for agent-actionable inbox items, but not waiting-only state.',
+    '  --report-rule-review    Show rule review state without making it a gate.',
     '  --refresh               Publish state but exit zero for ordinary PR-attention findings.',
     '  --json                  Print the normalized JSON result.',
     '  --format markdown       Print the sticky inbox comment body.',
@@ -222,9 +226,7 @@ export function resolveInboxTargets(client, options, env = process.env) {
     if (!allowed.has(event.action)) return [];
     targets.push(event.pull_request?.number);
   } else if (eventName === 'issue_comment') {
-    if (!event.issue?.pull_request || String(event.comment?.body ?? '').trim() !== '/agent-inbox refresh') return [];
-    const permission = collaboratorPermission(client, repo, event.comment?.user?.login);
-    if (!['admin', 'maintain', 'write'].includes(permission)) return [];
+    if (!isInboxCommentWakeup(client, repo, event)) return [];
     targets.push(event.issue?.number);
   } else if (eventName === 'workflow_dispatch') {
     const requested = String(event.inputs?.pr ?? '').trim();
@@ -261,6 +263,13 @@ function collaboratorPermission(client, repo, login) {
   ], { allowError: true, defaultValue: 'none' }).trim() || 'none';
 }
 
+function isInboxCommentWakeup(client, repo, { action, issue, comment }) {
+  if (!issue?.pull_request || !['created', 'edited'].includes(action)) return false;
+  if (comment?.user?.node_id === hostedRuleReviewerId && comment.body?.startsWith(hostedSummaryMarker)) return true;
+  return action === 'created' && comment?.body?.trim() === '/agent-inbox refresh'
+    && ['admin', 'maintain', 'write'].includes(collaboratorPermission(client, repo, comment.user?.login));
+}
+
 export function validateInboxTarget(client, options, targetPr, env = process.env) {
   const repo = options.repo ?? defaultRepo(client);
   const eventName = options.eventName ?? env.GITHUB_EVENT_NAME;
@@ -273,10 +282,7 @@ export function validateInboxTarget(client, options, targetPr, env = process.env
     const allowed = new Set(['opened', 'reopened', 'synchronize', 'ready_for_review', 'converted_to_draft', 'edited']);
     admitted = allowed.has(event.action) && event.pull_request?.number === targetPr;
   } else if (eventName === 'issue_comment') {
-    admitted = Boolean(event.issue?.pull_request)
-      && event.issue?.number === targetPr
-      && String(event.comment?.body ?? '').trim() === '/agent-inbox refresh'
-      && ['admin', 'maintain', 'write'].includes(collaboratorPermission(client, repo, event.comment?.user?.login));
+    admitted = event.issue?.number === targetPr && isInboxCommentWakeup(client, repo, event);
   } else if (eventName === 'workflow_dispatch') {
     const requested = String(event.inputs?.pr ?? '').trim();
     if (requested && !/^\d+$/.test(requested)) throw new Error('workflow_dispatch pr must be a pull request number');
@@ -352,13 +358,15 @@ export function fetchInboxData(client, options) {
 
   let reviewThreads = [];
   let reviews = [];
+  let issueComments = [];
   let ruleScope;
   try {
     reviewThreads = fetchReviewThreads(client, { owner, name, pr });
     reviews = fetchRestPages(client, `repos/${owner}/${name}/pulls/${pr}/reviews`);
     ruleScope = fetchRuleScope(repo, prView);
+    if (ruleScope.needed) issueComments = fetchRestPages(client, `repos/${owner}/${name}/issues/${pr}/comments`);
   } catch {
-    ruleScope = { error: 'Waiting: GitHub review or thread evidence is unavailable' };
+    ruleScope = { error: 'Waiting: GitHub review evidence is unavailable' };
   }
   const branchProtection = prView?.baseRefName
     ? fetchBranchProtection(client, { owner, name, branch: prView.baseRefName })
@@ -372,6 +380,7 @@ export function fetchInboxData(client, options) {
     prView,
     reviewThreads,
     reviews,
+    issueComments,
     ruleScope,
     branchProtection,
   };
@@ -400,6 +409,7 @@ export function fetchReviewThreads(client, { owner, name, pr }) {
                   line
                   originalLine
                   author { login }
+                  pullRequestReview { id }
                 }
               }
             }
@@ -461,12 +471,10 @@ function fetchRuleScope(repo, { baseRefOid: base, headRefOid: head } = {}) {
     // Read Git objects only. The publisher keeps executing its trusted checkout.
     for (const revision of new Set([base, head])) {
       if (!ruleGit(repoRoot, ['cat-file', '-t', revision], 128).trim()) {
-        ruleGit(repoRoot, ['fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head',
+        ruleGit(repoRoot, ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential',
+          'fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head',
           `https://github.com/${repo}.git`, revision]);
       }
-    }
-    if (ruleGit(repoRoot, ['merge-base', base, head], 1).trim() !== base) {
-      return { error: 'Waiting: update the head to include the current base' };
     }
     return { needed: ruleReviewNeeded(repoRoot, base, head) };
   } catch {
@@ -474,7 +482,21 @@ function fetchRuleScope(repo, { baseRefOid: base, headRefOid: head } = {}) {
   }
 }
 
-function ruleReview({ ruleScope, reviewThreads, reviews, prView }) {
+function completedHostedReview(comment, head) {
+  if (comment?.user?.node_id !== hostedRuleReviewerId) return false;
+  const [marker, line] = (comment.body ?? '').split(/\r?\n/, 2);
+  const state = /^<!-- codex-review-state:v1 (\{.*\}) -->$/.exec(line);
+  if (marker !== hostedSummaryMarker || !state) return false;
+  try {
+    const code = JSON.parse(state[1])?.code_review;
+    return code?.commit_sha === head && code.status === 'completed'
+      && typeof code.has_any_findings === 'boolean' && typeof code.has_unresolved_findings === 'boolean';
+  } catch {
+    return false;
+  }
+}
+
+function ruleReview({ ruleScope, reviewThreads, reviews, issueComments, prView }) {
   if (ruleScope?.error) return { waiting: ruleScope.error };
   if (!Array.isArray(reviewThreads) || reviewThreads.some((thread) => thread.isResolved !== true)) {
     return { waiting: 'Waiting: open review thread or missing thread evidence' };
@@ -484,23 +506,20 @@ function ruleReview({ ruleScope, reviewThreads, reviews, prView }) {
   if (ruleScope?.needed !== true || !prView.headRefOid || !author?.login || !author.id || !Array.isArray(reviews)) {
     return { waiting: 'Waiting: rule review evidence unavailable' };
   }
-  const current = reviews.filter((review) => review?.commit_id === prView.headRefOid && review.state !== 'PENDING');
+  const current = reviews.filter((review) => review?.commit_id === prView.headRefOid && review.state !== 'PENDING'
+    && ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(review.author_association));
   if (current.some((review) => !review.user?.login || !review.user.node_id
     || !Number.isSafeInteger(review.id) || !Number.isFinite(Date.parse(review.submitted_at)))) {
     return { waiting: 'Waiting: incomplete reviewer identity or submission' };
   }
   const latest = new Map();
-  let loosened = null;
   const order = (a, b) => Date.parse(a.submitted_at) - Date.parse(b.submitted_at) || a.id - b.id;
   for (const review of current.sort(order)) {
     const login = review.user.login.toLowerCase();
     if (login === author.login.toLowerCase() || review.user.node_id === author.id) continue;
-    if (review.user.node_id !== hostedRuleReviewerId
-      && !['OWNER', 'MEMBER', 'COLLABORATOR'].includes(review.author_association)) continue;
+    if (review.user.type !== 'User' || review.user.node_id === hostedRuleReviewerId) continue;
     const tag = review.body?.trimEnd().split(/\r?\n/).at(-1);
-    if (tag === 'Rule review: owner approved' && review.author_association !== 'OWNER') continue;
-    if (tag === 'Rule review: loosened') loosened = review;
-    if (/^Rule review: (clean|blocked|loosened|owner approved)$/.test(tag) || review.state === 'DISMISSED') {
+    if (/^Rule review: (clean|blocked|loosened)$/.test(tag) || review.state === 'DISMISSED') {
       latest.set(review.user.node_id, { review, tag });
     }
   }
@@ -510,13 +529,16 @@ function ruleReview({ ruleScope, reviewThreads, reviews, prView }) {
     if (review.state === 'CHANGES_REQUESTED' || tag === 'Rule review: blocked') {
       return { waiting: `Waiting: rule review blocked by ${review.user.login}` };
     }
-    if (review.state !== 'APPROVED' && review.state !== 'COMMENTED') continue;
-    if (tag === 'Rule review: owner approved' && review.author_association === 'OWNER'
-      && (!loosened || order(review, loosened) > 0)) ready = `Rule review: owner approval by ${review.user.login}`;
-    if (tag === 'Rule review: clean' && !loosened) ready ??= `Rule review: clean by ${review.user.login}`;
+    if (!['APPROVED', 'COMMENTED'].includes(review.state)) continue;
+    const settled = tag === 'Rule review: loosened' && review.node_id
+      && reviewThreads.some((thread) => thread.comments?.nodes?.[0]?.pullRequestReview?.id === review.node_id);
+    if (tag === 'Rule review: clean' || settled) ready ??= `${settled ? 'Rule review: settled' : tag} by ${review.user.login}`;
   }
   if (ready) return { ready };
-  return { waiting: loosened ? 'Waiting: owner approval for a loosened rule' : 'Waiting: independent rule review for this head' };
+  const hosted = author.id !== hostedRuleReviewerId
+    && issueComments?.find((comment) => completedHostedReview(comment, prView.headRefOid));
+  if (hosted) return { ready: `Rule review: completed by ${hosted.user.login}` };
+  return { waiting: 'Waiting: independent rule review. Ask for a review of this head.' };
 }
 
 export function fetchBranchProtection(client, { owner, name, branch }) {
@@ -656,14 +678,16 @@ export function analyzeInbox(data, options = {}) {
   });
 
   const rules = ruleReview({ ...data, prView });
-  if (rules.waiting) items.push(item({
+  const ruleWaiting = !options.reportRuleReview && rules.waiting;
+  if (ruleWaiting) items.push(item({
     kind: 'rule_review', severity: 'waiting', agentActionable: false, id: 'rule-review', summary: rules.waiting,
   }));
 
   const agentAttention = items.some((entry) => entry.agentActionable && entry.severity === 'blocking');
   const clean = items.length === 0;
   const inboxState = clean ? 'clean' : (agentAttention ? 'agent-attention' : 'waiting');
-  const statusState = rules.waiting ? 'pending' : (agentAttention ? 'failure' : 'success');
+  const statusState = agentAttention ? 'failure' : (ruleWaiting ? 'pending' : 'success');
+  const ruleReviewText = rules.waiting ?? rules.ready;
 
   return {
     kind: 'pr-agent-inbox',
@@ -679,8 +703,9 @@ export function analyzeInbox(data, options = {}) {
     agentAttention,
     inboxState,
     statusState,
-    statusDescription: rules.waiting ?? (clean ? rules.ready : statusDescription({ clean, agentAttention, items })),
-    ruleReview: rules.waiting ?? rules.ready,
+    statusDescription: (agentAttention ? null : (ruleWaiting || (clean && ruleReviewText)))
+      || statusDescription({ clean, agentAttention, items }),
+    ruleReview: options.reportRuleReview ? `Rule review (report only): ${ruleReviewText}` : ruleReviewText,
     items,
     checks: checkSummary(items),
     nativeProtection: nativeProtectionSummary(data.branchProtection),

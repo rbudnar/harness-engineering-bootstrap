@@ -13,14 +13,14 @@ Read this before changing either Inbox workflow, `scripts/pr-agent-inbox.mjs`, o
 
 ## Contract
 
-- `agent-inbox-clean` is a PR-head commit status. Rule review and open threads can keep it pending. Otherwise it fails for agent-actionable work and succeeds when that work is clear. Native review, conversation, and required-check gates remain authoritative.
-- For rule review, the publisher reads the exact base and head as Git objects and keeps executing the trusted checkout. A change to a marked rule or check file, a decision record, or a path covered by a judgment rule needs review. Mark a runner file if it holds a rule. The lookup cannot infer whether a runner still calls a check. An unavailable lookup or a head that lacks the current base stays pending.
-- Use the existing GitHub PR review. Put broken rules and loosened checks on separate lines. End the review body with `Rule review: clean`, `Rule review: blocked`, or `Rule review: loosened`. A submitted comment review or approval can clear the rule status. When an owner accepts a loosened rule, the owner ends a later review with `Rule review: owner approved`. Record any native gate override with the owner’s reason.
-- Accept reviews from repository owners, members, collaborators, or the existing hosted reviewer. Bind the hosted reviewer to its GitHub node ID. A review under the PR author’s account never counts. An approval without a rule result leaves earlier rule findings in place.
-- The host provides the PR author, review account, submission, commit ID, and thread state. It cannot prove which model or person used an account, who wrote the commits, whether the reviewer read the rules, or the base a reviewer saw. A top-level comment is not a review. GitHub can retain a status between snapshots and during outages.
-- See [REST reviews](https://docs.github.com/en/rest/pulls/reviews#list-reviews-for-a-pull-request) and [trusted publisher guidance](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target).
+- `agent-inbox-clean` fails for open threads or other agent-actionable work and stays pending for missing rule evidence. Native review, conversation, branch freshness, and required-check gates remain authoritative.
+- The trusted publisher compares the merge base to the exact head using full history and existing `gh` credentials. Mark rule-holding runners. Rule, check, decision record and matching judgment-rule changes need review. An unavailable lookup waits in gating mode.
+- Count the hosted bot's GitHub node ID and complete v1 code-review summary for the exact head when all threads are resolved. For missing, stale, or unknown review state, ask for a review of this head with `@codex review`.
+- An owner, member, or collaborator may submit an exact-head human review ending with `Rule review: clean`, `Rule review: blocked`, or `Rule review: loosened`. The gate excludes bots and the author’s login and node ID. Report each broken or loosened rule or check as a P1 finding.
+- Keep each loosening thread open until it quotes the owner's approval. The quote records approval without proving who gave it. The gate uses GitHub's resolution state. A human `loosened` tag needs a finding from that review. Record the owner's reason for native overrides.
+- See [Codex review](https://learn.chatgpt.com/docs/third-party/github), [REST reviews](https://docs.github.com/en/rest/pulls/reviews#list-reviews-for-a-pull-request), and [trusted publisher guidance](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target).
 - The sticky comment uses `<!-- agent-inbox:v1 -->`; unresolved GraphQL review threads, active requested-changes reviews, draft state, merge conflicts, branch-behind state, and required checks feed the portable state model.
-- The Inbox has no polling schedule. Direct base-owned PR lifecycle events, an exact authorized `/agent-inbox refresh`, an exact PR or bounded open-PR manual dispatch, successful `PR Agent Inbox Signal` completions, and completed `Template Fitness` runs (regardless of conclusion) are its only wakeups.
+- The Inbox has no polling schedule. Wakeups are base-owned PR events, trusted hosted summary creation or edits, an exact authorized `/agent-inbox refresh`, exact or bounded manual dispatch, successful Inbox Signals, and completed Template Fitness runs.
 - Review and review-comment events enter only through `.github/workflows/pr-agent-inbox-signal.yml`. That workflow is a GitHub-hosted, one-minute, zero-permission no-op: no checkout, artifact, cache, secret, event interpolation, or PR code execution. The publisher consumes no upstream data or code; it treats the completion only as a wakeup and rereads current GitHub API state.
 - `workflow_run` admission binds the payload to the current active canonical workflow ID and path, not its mutable name. `Template Fitness` additionally binds its sealed live workflow ID. The signal title must exactly anchor the PR number.
 - Both workflows use `ubuntu-latest`. This public personal-account repository must not use a persistent self-hosted runner for Inbox work.
@@ -46,7 +46,7 @@ GitHub Actions has no immutable base-owned `pull_request_review_thread` trigger.
 
 ## Lift-and-shift
 
-Copy both workflows, the Inbox and lookup scripts, and their tests. Verify the producer paths and IDs, hosted reviewer ID, required check names, permissions, and fitness ownership in the target repo. Keep the publisher base-owned. Activate it through the normal merge process.
+Copy both workflows, Inbox and lookup scripts, and tests. Verify producer paths and IDs, reviewer ID, required checks, permissions, and fitness ownership. Keep the publisher base-owned. With neither hosted review nor a second account, pass `--report-rule-review` to show rule state without gating.
 
 ## Revisit
 

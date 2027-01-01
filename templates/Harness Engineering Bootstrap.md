@@ -893,9 +893,9 @@ Do not store durable project facts only in provider memory. Promote durable fact
 - Run the repo's exact unified quality-gate command before declaring work complete, for example `node scripts/check.mjs`.
 - Do not add project facts to this file; put them in `docs/`.
 
-## Review
+## Code Review Rules
 
-- In the existing independent review, run the rule lookup on the old and new changed paths. Check the base for removed rules and checks. Report each broken rule and each rule or rule check that got looser, one line each. Send looser rules to the owner.
+- Run the rule lookup on old and new paths, including removals from the merge base. Report each broken or loosened rule or check as a separate P1 finding. Keep loosening threads open until they quote owner approval.
 ```
 
 ### `CLAUDE.md`
@@ -1409,7 +1409,7 @@ The measurement layer has four possible parts:
    - Required command: run the repo's exact unified quality-gate command, which must include harness validation once the harness exists.
    - If the repo separates checks, run the repo's exact harness validator command directly in the PR workflow too.
    - Output: CI status plus a short job summary.
-   - Use the existing review for rule findings on the exact head. Require a different hosting account from the author and no open review thread. With no matching judgment rule and no rule or check change, no rule review is needed. Keep uncertain results waiting.
+   - Require exact-head hosted or independent human review for applicable judgment rules and changes to rules or checks. Open findings fail. Incomplete review waits. If independent review is unavailable by design, report rule state without gating.
 
 2. **Minimal local metrics baseline**
    - Run locally and in CI once the harness exists.

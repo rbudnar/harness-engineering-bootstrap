@@ -97,7 +97,7 @@ node scripts/template-fitness.mjs
 ```
 
 CI runs `node scripts/harness-doctor.mjs` as a warning-mode rot audit so humans do not have to remember it. An audit that finds no files to check is a warning, not a pass; hold new checks here to the same rule. Run it locally for fast feedback when changing durable memory, routes, contracts, or references.
-Weekly reporting runs `.github/workflows/weekly-harness-report.yml`, comments on the standing "Weekly Harness Report" issue for notification, uploads artifacts, and creates or updates "Harness problems detected by weekly report" before failing when checks fail or doctor warnings appear. The [PR Agent Inbox](repo-contracts/github-pr-agent-inbox.md) publishes `agent-inbox-clean`, including a pending status while rule review or thread evidence is outstanding.
+Weekly reporting runs `.github/workflows/weekly-harness-report.yml`, comments on the standing "Weekly Harness Report" issue for notification, uploads artifacts, and creates or updates "Harness problems detected by weekly report" before failing when checks fail or doctor warnings appear. The [PR Agent Inbox](repo-contracts/github-pr-agent-inbox.md) fails on actionable findings and waits for exact-head rule review evidence.
 To validate a proposal file from automation, run:
 
 ```bash
