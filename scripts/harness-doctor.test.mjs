@@ -1466,7 +1466,7 @@ for (const [description, files, expected] of [
 }
 
 test('decision gate lets an old log with a dead background link adopt it', (t) => {
-  const root = makeGateRepo(t, { 'docs/decisions.md': '| ID | Status |\n|---|---|\n| D-1 | Active |\n\n## D-1: Worker\n\nBackground: [notes](notes.md), [older rule](adr/D-0-old.md)\n' });
+  const root = makeGateRepo(t, { 'docs/decisions.md': 'See the [guide](guide.md).\n\n| ID | Status |\n|---|---|\n| D-1 | Active |\n\n## D-1: Worker\n\nBackground: [notes](notes.md), [older rule](adr/D-0-old.md)\n' });
   write(debtFile, 'D-1\n', root);
   git(root, 'add', '-A');
   const { status, output } = decisionGate(root);
