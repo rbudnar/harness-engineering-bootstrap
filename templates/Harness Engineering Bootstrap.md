@@ -252,14 +252,7 @@ Use one of these based on repo size:
 - Small repo or fewer than about 10 active decisions: use `docs/decisions.md`.
 - Larger repo, monorepo, or many decisions: use `docs/adr/INDEX.md` plus one ADR file per decision.
 
-Decision memory must be routable. Do not create a long archive that agents must read from top to bottom.
-
-Use a compact index in either format:
-
-- `docs/decisions.md` may be both the index and the decision store while the repo is small.
-- `docs/adr/INDEX.md` must be the index once decisions are split into separate files.
-
-The index should let an agent answer: "Which active decisions apply to this task or file path?"
+Decision memory must be routable. Do not create a long archive that agents must read from top to bottom. Keep a compact index at the top of `docs/decisions.md`, or in `docs/adr/INDEX.md` once decisions are split. It should let an agent answer: "Which active decisions apply to this task or file path?"
 
 Recommended index columns:
 
@@ -298,8 +291,6 @@ At or above these thresholds, choose one outcome before declaring the bootstrap 
 1. Split ADR bodies into `docs/adr/<id>-<slug>.md` files, or another documented stable naming pattern, and keep `docs/adr/INDEX.md` as the authoritative first-read surface.
 2. Defer splitting as an accepted temporary harness gap, with a reason, owner or follow-up, and a compact index/router still added in the same bootstrap.
 
-Do not leave a long unindexed `docs/decisions.md` as an accepted final state. Do not split decisions unless the index remains authoritative and validated.
-
 When splitting from `docs/decisions.md` to `docs/adr/`, keep `docs/decisions.md` as a short redirect shim to `docs/adr/INDEX.md` if existing PRs, docs, memories, or external links may still point at it. Delete the old file only after the split PR records a link inventory, such as repo search plus any docs link checker, confirming it is no longer a useful route.
 
 Each decision must include:
@@ -334,14 +325,21 @@ Owner approval: 2026-03-02, planning call: "ship the first platform, the second 
 ```
 
 - **First ask whether the rule still holds.** Restate or retire an overtaken rule. Do not build a check for it.
-- **A named check** exists, runs with exactly that command, and ends at whoever refuses: `blocks merge as` a status that the host requires, or `blocks release`. Choose it from the [sensor table](#architecture-enforcement). "Seen failing" means the bad case was in place, the gate's own command ran, and it failed for that reason; see what counts as proof under [`docs/testing.md`](#docstestingmd---test-strategy).
+- **A named check** exists, runs with exactly that command, and ends at whoever refuses: `blocks merge as` a status that the host requires, or `blocks release`. Choose it from the [sensor table](#architecture-enforcement).
+- **Make the bad case itself a test** that runs in the same required command, and name it: `file#rejects ...`. A guard that stops refusing then turns red by itself. Where that is impossible, put the bad case in place once, run the gate's own command, and see it fail for that reason; see what counts as proof under [`docs/testing.md`](#docstestingmd---test-strategy).
 - **`review only`** says why no check can decide, and gives the question the reviewer asks. "Hard to test" is not a reason. Never invent a check to fill the line.
-- **One line per platform or path that the rule covers.** A check that ran on one platform says nothing about another. A part without a check gets an `open` line with its issue. The order behind it is not done, and its issue stays open, until a check replaces that line.
-- **Loosening is the owner's decision.** This covers the rule, its guard, the check itself and the debt list. Quote the owner's words with date and place. Agents can type that line too, so the reviewer looks it up. If the repo merges through its own script, let the script refuse a change to decisions or their checks unless the owner's words are given at merge.
+- **One line per platform or path that the rule covers.** A check that ran on one platform says nothing about another. A part without a check gets an `open` line with its issue. The order behind it is not done until a guard that names the same issue replaces that line.
+- **Loosening is the owner's decision.** This covers the rule, its guard, the check itself and the debt list. Quote the owner's words with date and place.
 
-Run `node scripts/harness-doctor.mjs --decision-gate <base ref> --required-on <branch>` in the quality gate, as a required status, from the first day. It needs the base branch history. Without `--required-on` (hosts other than GitHub, offline runs) check by hand that the host requires the statuses. An existing repo lists the IDs of its unguarded decisions once in `docs/decision-guard-debt.json`. The gate lets that list only get shorter, and a new or changed decision cannot use it. It asks for a new `Owner approval` line when a guard is dropped, changed or open, when a decision is retired, and when a text changes that no check guards.
+Each field stands on one line. A record lives in `docs/decisions.md` or in a folder named `adr` or `decisions`, has one unique ID, and keeps that ID when it moves. The index lists it under the same ID and status.
 
-The gate proves that a check is there, is wired and is required. It does not prove that the check can fail, that it covers the whole rule, that every step between the command and the status runs, that a quoted approval is real, or that new wording above an unchanged check is harmless. Review answers those.
+Run `node scripts/harness-doctor.mjs --decision-gate <base ref>` in the quality gate, as a required status, from the first day. It needs the history of the base branch, and in CI the merge result. Take the base from the CI event. On GitHub, add `--required-on <branch>`: it asks whether the named statuses are required. On another host, show once that a change with a red status cannot merge. An existing repo lists the IDs of its unguarded decisions once in `docs/decision-guard-debt.txt`. That list can only get shorter, and a new or changed decision cannot use it.
+
+The gate finds guards that are missing, broken or plainly switched off (`if: false`, `continue-on-error: true`, a skipped test). Everything else in a guard line is declared, not proven: wrappers, other conditions, and release steps. GitHub counts a skipped job as passed, so do not put a condition on a required job. These questions stay with a reviewer:
+
+- Does the guard fit the rule, on every platform and path it covers?
+- Did the rule, or the check behind an unchanged guard, get looser?
+- Did the owner really say the quoted words? An agent can type them. A repo that merges through its own script lets the script refuse a change to decisions or their checks unless the owner's words are given at merge.
 
 A rule in an instruction file becomes a decision, cited by its ID, when a violation can lose or expose data, cost money, break a release or make the product slow. Leave other rules there as guidance, and do not call them enforced.
 
@@ -995,8 +993,8 @@ Do not store durable project facts only in provider memory. Promote durable fact
 ## Harness Rules
 
 - Search decision memory before changing an established pattern.
-- A fix that removes, bypasses or adds a fallback around a worker, queue, cache, transaction, boundary or guard is not a fix while the cause of the failure is unknown. Stop and bring the owner the evidence. If no decision covers that mechanism, get one written first.
-- Loosen a decision, its guard, its check or the guard debt list only with the owner's words. Work with a `Guard: open` line is not done.
+- Prove the cause before removing, bypassing, or adding a fallback around a worker, queue, cache, transaction, boundary, or check. If the cause or the governing decision is missing, stop and bring the evidence to the owner.
+- Get the owner's approval before weakening a decision or its enforcement.
 - Active decisions are current truth; deprecated/superseded decisions are history only.
 - For large or handoff-heavy work, use a checked-in execution plan only when durable coordination justifies it; give it an explicit retirement rule and retain it after closeout only for lasting value. Use scratchpads for temporary local reasoning.
 - If code changes user-visible behavior, commands, architecture, external semantics, review expectations, or reusable non-obvious patterns, update the relevant docs in the same PR.
@@ -1070,7 +1068,7 @@ Required sections:
    - Hard rules.
    - Every rule must cite an active decision ID.
    - Each rule should state consequence and suggested fix.
-   - A fix that removes, bypasses or adds a fallback around a worker, queue, cache, transaction, boundary or guard without the cause of the failure, even when every check is green.
+   - A fix that removes, bypasses or adds a fallback around a worker, queue, cache, transaction, boundary or check without the proven cause, even when every check is green.
    - A loosened decision, guard, check or debt list whose quoted owner approval you cannot find at its source.
 4. **Flag and request justification**
    - Softer rules where exceptions may be valid.
@@ -1378,15 +1376,17 @@ Choose the sensor for a [guard](#guard-what-holds-a-decision) by the kind of rul
 | Speed and size | Measured limit on the real engine and device; at merge, a count that stands in for it | Release; the count at merge | A deliberately slower version | Other devices and data sizes |
 | Never written or rewritten | Database constraint or trigger; otherwise a fixed list of writers; for shipped files, a check on the change's diff | The write, with a test of the refusal at merge | The forbidden write or edit | Rows from before the constraint |
 | Data survives: migration, backup, deletion | Run on a filled database and compare every column, for every table in the schema | Merge | A dropped value; a new table nobody handled | Data shapes the sample lacks |
-| Access and ownership | Call every route in the route table as another account | Merge | A route that trusts an ID from the caller | Entry points outside that table |
-| Look and layout | One measuring function on every shipped screen | Merge | A screen that breaks the limit | Whether it looks right |
+| Runtime state: what memory, screen and store hold after a failure | Test on the real path with an injected fault; assert that nothing changed | Merge | State updated before the write is confirmed | Faults nobody injects |
+| Generated files; files that change together | Regenerate and compare; for pairs, compare the change with its base | Merge | A hand-edited output; a rule changed without its companion | Whether the companion edit is right |
+| Access and ownership | Call every route in the route table with own and foreign records; check the answer and the side effects | Merge | A route that trusts an ID from the caller | Entry points outside that table |
+| Look and layout | One measuring function on every shipped screen, in each state and text size | Merge | A screen that breaks the limit | Whether it looks right |
 | Build, host, release | The start or deploy step refuses; a merge check keeps that refusal in place | Start or deploy, and merge | A wrong value; a commit with red checks | Later changes by hand on the host |
 | Agent actions: commands, permissions, owner's yes | Tool deny rule, token scope or host setting | Before the action | The forbidden command | Other tools with the same power |
 | Judgement: simplest design, tone, sequence | `review only`, with a named question | Review | None | Everything the reviewer misses |
 
 Three holes that leave every check green:
 
-- **It runs but does not stop.** A status that the host does not require, a scheduled report or a local script is not a guard.
+- **It runs but does not stop.** A status that the host does not require, a skipped job, a scheduled alarm or a local script is not a guard.
 - **There is a second way in.** Look for another merge script, the host's API, an old repository name, a flag or variable that skips rules, and a lenient mode of the same command. Close it or guard it too.
 - **A list kept by hand.** Derive tables, routes, files and screens from the schema or the code, or fail on an item the list does not know.
 
@@ -1407,7 +1407,6 @@ Add a harness validator that checks:
 - `CLAUDE.md` and `GEMINI.md`, if present, are wrappers and do not duplicate large sections
 - `docs/README.md` exists and links to required docs
 - Required durable docs include freshness metadata when the repo enables metadata checks
-- Decision IDs are unique
 - Decision index exists and includes compact routing metadata when the repo has many or split decisions
 - Every active decision has status, area, applies-to, read-when, rule, and detail/anchor metadata when decision routing is enabled
 - Every ADR file is listed in the decision index, and every index detail link resolves
@@ -1418,7 +1417,7 @@ Add a harness validator that checks:
 - Every hard review rule cites a decision ID
 - Broken internal doc links fail the check
 - Optional docs with `last_verified` fields are not past the configured stale threshold
-- Every active decision has a valid guard or is on the shrinking debt list (the doctor's `--decision-gate`)
+- Decision IDs are unique, the index matches its records, and every active decision has a valid guard or is on the shrinking debt list (the doctor's `--decision-gate`)
 - Duplicate command definitions or duplicated instruction blocks are reported as rot risks
 - Data contracts referenced by `docs/data-contracts/INDEX.md` exist and have metadata
 - Repo contracts referenced by `docs/repo-contracts/INDEX.md` exist and have metadata

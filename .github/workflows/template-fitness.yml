@@ -17,6 +17,7 @@ jobs:
       - run: node --test scripts/*.test.mjs
       - run: node scripts/template-fitness.mjs
       - run: node scripts/harness-doctor.mjs
-      - run: node scripts/harness-doctor.mjs --decision-gate origin/main --required-on main
+      - run: node scripts/harness-doctor.mjs --decision-gate "origin/$BASE" --required-on "$BASE"
         env:
+          BASE: ${{ github.base_ref || 'main' }}
           GH_TOKEN: ${{ github.token }}

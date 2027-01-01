@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,12 +48,11 @@ const statusValues = new Set(['active', 'draft', 'deprecated', 'superseded']);
 const bodyMetadataFields = new Set([...requiredMetadataFields, ...optionalMetadataFields]);
 const decisionIdPattern = /(?:ADR-|D-?)\d+/.source;
 const decisionHeadingPattern = new RegExp('^ {0,3}#{1,6}[ \\t]+((' + decisionIdPattern + ')(?=[ \\t:–—-]|$).*)');
-const decisionFilenamePattern = /^docs\/adrs?\/(?:[^/]+\/)*((?:ADR-|D-?)?\d+(?!-\d\d-\d\d))(?:-[^/]+)?\.[mM][dD]$/;
-const decisionPlacePattern = /^(?:docs?\/(?:.*\/)?)?(?:adrs?|decisions?)(?:\/.*)?\.md$/i;
-const guardDebtFile = 'docs/decision-guard-debt.json';
+const decisionFilenamePattern = /^(?:.*\/)?(?:adrs?|decisions?)\/(?:[^/]+\/)*((?:ADR-|D-?)?\d+(?!-\d\d-\d\d))(?:-[^/]+)?\.[mM][dD]$/;
+const decisionPlacePattern = /^(?!(?:.*\/)?(?:fixtures?|templates?|vendor)\/)(?:.*\/)?(?:adrs?|decisions?)(?:\/.*)?\.md$/i;
+const decisionIndexPattern = /(?:^|\/)(?:index|readme|decisions?)\.md$/i;
+const guardDebtFile = 'docs/decision-guard-debt.txt';
 const checkGuardPattern = /^`([^`]+)` runs as `([^`]+)` in `([^`]+)`, blocks (?:merge as `([^`]+)`|release); seen failing on\b:?(.*)$/i;
-const reviewGuardPattern = /^review only\b:?(.*)$/i;
-const openGuardPattern = /^open\b:?\s*(.*)$/i;
 
 export function runDoctor(options = {}) {
   const root = resolve(options.repo ?? process.cwd());
@@ -157,15 +156,7 @@ function main() {
   }
 
   if (options.decisionGate) {
-    try {
-      const requiredChecks = options.requiredOn && requiredCheckNames((path) => askGitHub(options.repo, path), options.requiredOn);
-      const result = runDecisionGate({ repo: options.repo, base: options.decisionGate, requiredChecks });
-      console.log(options.json ? JSON.stringify(result, null, 2) : renderDecisionGate(result));
-      process.exitCode = result.failures.length ? 1 : 0;
-    } catch (error) {
-      console.error(error.message);
-      process.exitCode = 2;
-    }
+    runGateCommand(options);
     return;
   }
 
@@ -176,6 +167,22 @@ function main() {
   }
 
   console.log(renderTextReport(report));
+}
+
+// Exit 1 is a breach. Exit 2 means that the gate could not look: retry, or fix the checkout.
+function runGateCommand({ repo, decisionGate: base, requiredOn }) {
+  try {
+    let { failures, summary } = runDecisionGate({ repo, base });
+    if (requiredOn && !failures.length) {
+      ({ failures } = runDecisionGate({ repo, base, requiredChecks: requiredCheckNames((path) => askGitHub(repo, path), requiredOn) }));
+    }
+    console.log(['Decision gate', ...summary, ...failures.map((failure) => `FAIL: ${failure}`)].join('\n'));
+    console.log(`Guards are declared, not proven${requiredOn ? '' : ', and nobody asked the host whether it requires their statuses'}.`);
+    process.exitCode = failures.length ? 1 : 0;
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 2;
+  }
 }
 
 function helpText() {
@@ -374,8 +381,8 @@ function decisionHeadings(text) {
   return declarations;
 }
 
-// Blocks on decisions that nothing guards. It proves that a named check is there, wired and, with requiredChecks,
-// required to merge. It cannot prove that the check can fail or that the quoted approval is real: reviewers do that.
+// Blocks on decisions that nothing guards. A guard is a declaration: this finds missing, broken and switched-off ones.
+// Whether a check can really fail, fits its rule and runs to the end stays with a reviewer.
 export function runDecisionGate({ repo, base, requiredChecks = null }) {
   const root = resolve(repo);
   let baseCommit;
@@ -385,184 +392,174 @@ export function runDecisionGate({ repo, base, requiredChecks = null }) {
     throw new Error(`Cannot compare with ${base}: fetch it with its history first (in CI, a full-depth checkout).`);
   }
   const files = listRepositoryFiles(root);
-  const baseFiles = gitText(root, ['ls-tree', '-r', '-z', '--name-only', baseCommit, '--', 'docs']).split('\0');
+  const baseFiles = gitText(root, ['ls-tree', '-r', '-z', '--name-only', baseCommit]).split('\0');
+  const read = (file) => readText(root, file);
   const readBase = (file) => gitText(root, ['show', `${baseCommit}:./${file}`]);
-  const decisions = readDecisions(files, (file) => readText(root, file));
-  const baseDecisions = readDecisions(baseFiles, readBase);
-  const failures = [];
-
-  const debt = files.includes(guardDebtFile) ? parseGuardDebt(readText(root, guardDebtFile)) : new Set();
-  const baseDebt = baseFiles.includes(guardDebtFile) ? parseGuardDebt(readBase(guardDebtFile)) ?? new Set() : null;
-  if (!debt) failures.push(`${guardDebtFile} must be a JSON array of decision IDs.`);
-  if (!decisions.length && files.some((file) => decisionPlacePattern.test(file))) {
-    failures.push('No decision was recognized, so nothing was checked. Use docs/decisions.md with D-1 or ADR-001 headings, or one file per decision in docs/adr/.');
-  }
-
+  const decisions = readDecisions(files, read);
+  const baseDecisions = readDecisions(baseFiles, readBase).filter((decision) => decision.active);
   const active = decisions.filter((decision) => decision.active);
+  const debt = files.includes(guardDebtFile) ? read(guardDebtFile).split(/\s+/).filter(Boolean) : [];
+  const baseDebt = baseFiles.includes(guardDebtFile) && readBase(guardDebtFile).split(/\s+/);
+  const failures = decisionIndexProblems({ root, files, read, decisions });
   const adoptable = [];
-  for (const decision of active) {
-    const { id, guards } = decision;
+
+  for (const { id, path, text, guards, approvals } of active) {
     const before = baseDecisions.find((item) => item.id === id);
-    const mayBeListed = before?.active && before.text === decision.text && !before.guards.length && (!baseDebt || baseDebt.has(id));
-    if (debt?.has(id)) {
+    const mayBeListed = before?.text === text && !before.guards.length && (!baseDebt || baseDebt.includes(id));
+    if (debt.includes(id)) {
       if (guards.length) failures.push(`${id} has a Guard line: remove ${id} from ${guardDebtFile}.`);
       else if (!mayBeListed) failures.push(`${id} is new or changed, so it needs its own Guard line and cannot be listed in ${guardDebtFile}.`);
     } else if (!guards.length) {
-      failures.push(`${id} has no Guard line (${decision.path}).`);
+      failures.push(`${id} has no Guard line (${path}).`);
       if (mayBeListed) adoptable.push(id);
     }
     for (const guard of guards) {
-      const problem = guardProblem(guard, { root, files, requiredChecks });
-      if (problem) failures.push(`${id} ${problem} (${decision.path}).`);
+      const problem = guardProblem(guard, { files, read, requiredChecks });
+      if (problem) failures.push(`${id} ${problem} (${path}).`);
+      if (issueOf(guard) && !before?.guards.includes(guard)) requireApproval({ id, path, approvals }, before, 'leaves a part open');
     }
-    const added = guards.filter((guard) => !before?.guards.includes(guard));
-    if (added.some(isOpenGuard)) requireApproval(decision, before, 'leaves a part open');
   }
   if (!baseDebt && adoptable.length) {
-    failures.push(`First adoption: create ${guardDebtFile} with ${JSON.stringify(adoptable)}. After that the list can only get shorter.`);
+    failures.push(`First adoption: create ${guardDebtFile} with ${adoptable.join(' ')}. After that the list can only get shorter.`);
   }
-  for (const id of debt ?? []) {
+  for (const id of debt) {
     if (!active.some((decision) => decision.id === id)) failures.push(`${id} is not an active decision: remove ${id} from ${guardDebtFile}.`);
   }
 
-  for (const before of baseDecisions.filter((decision) => decision.active)) {
+  for (const before of baseDecisions) {
     const now = decisions.find((decision) => decision.id === before.id);
-    if (!now) {
-      failures.push(`${before.id} was active and is gone. Keep the record and mark it superseded or deprecated.`);
-      continue;
-    }
-    const lost = before.guards.filter((guard) => !now.guards.includes(guard));
-    const closedByCheck = lost.every(isOpenGuard) && now.guards.some((guard) => checkGuardPattern.test(guard) && !before.guards.includes(guard));
-    if (!now.active) requireApproval(now, before, 'is retired');
-    else if (lost.length && !closedByCheck) requireApproval(now, before, 'loses or changes a guard');
-    else if (now.text !== before.text && !now.guards.some((guard) => checkGuardPattern.test(guard))) {
-      requireApproval(now, before, 'changes and no check guards it');
-    }
+    const checks = now?.guards.filter((guard) => checkGuardPattern.test(guard));
+    const closed = (guard) => issueOf(guard) && checks.some((check) => (
+      !before.guards.includes(check) && check.split(issueOf(guard)).slice(1).some((rest) => !/^\d/.test(rest))
+    ));
+    if (!now) failures.push(`${before.id} was active and is gone. Keep the record and mark it superseded or deprecated.`);
+    else if (!now.active) requireApproval(now, before, 'is retired');
+    else if (before.guards.some((guard) => !now.guards.includes(guard) && !closed(guard))) requireApproval(now, before, 'loses or changes a guard');
+    else if (now.text !== before.text && !checks.length) requireApproval(now, before, 'changes and no check guards it');
   }
 
-  function requireApproval(decision, before, reason) {
-    const isNew = (approval) => !before?.approvals.includes(approval);
-    if (decision.approvals.some((approval) => isNew(approval) && /\d{4}-\d{2}-\d{2}.*["“].+["”]/.test(approval))) return;
-    failures.push(`${decision.id} ${reason}: add "Owner approval: <YYYY-MM-DD>, <where>: "<the owner's words>"" (${decision.path}).`);
+  function requireApproval({ id, path, approvals }, before, reason) {
+    if (approvals.some((approval) => !before?.approvals.includes(approval) && /\d{4}-\d{2}-\d{2}.*["“].+["”]/.test(approval))) return;
+    failures.push(`${id} ${reason}: add "Owner approval: <YYYY-MM-DD>, <where>: "<the owner's words>"" (${path}).`);
   }
 
-  return {
-    failures,
-    hostChecked: Boolean(requiredChecks),
-    active: active.length,
-    checked: active.filter(({ guards }) => guards.some((guard) => checkGuardPattern.test(guard))).length,
-    reviewOnly: active.filter(({ guards }) => guards.length && guards.every((guard) => reviewGuardPattern.test(guard))).length,
-    unguarded: active.filter(({ guards }) => !guards.length).map(({ id }) => id),
-    open: active.flatMap(({ id, guards }) => guards.filter(isOpenGuard).map((guard) => `${id}: ${openGuardPattern.exec(guard)[1]}`)),
-  };
+  const unguarded = active.filter(({ guards }) => !guards.length).map(({ id }) => id);
+  const open = active.flatMap(({ id, guards }) => guards.filter(issueOf).map((guard) => `${id} is still ${guard}`));
+  return { failures, summary: [`${active.length} active decisions, ${unguarded.length} without a guard${unguarded.map((id) => ` ${id}`)}`, ...open] };
 }
 
-export function renderDecisionGate({ failures, hostChecked, active, checked, reviewOnly, unguarded, open }) {
-  const list = unguarded.length ? ` (${unguarded.join(', ')})` : '';
-  return [
-    `Decision gate: ${active} active decisions: ${checked} with a check, ${reviewOnly} review only, ${unguarded.length} unguarded${list}`,
-    ...(checked && !hostChecked ? ['Not checked: whether the host requires the named statuses (add --required-on <branch>).'] : []),
-    ...open.map((part) => `Still open: ${part}`),
-    ...failures.map((failure) => `FAIL: ${failure}`),
-    failures.length ? `${failures.length} problem(s).` : 'OK',
-  ].join('\n');
+// The index is the list of decisions: each line needs its record, and both agree on what is active.
+function decisionIndexProblems({ root, files, read, decisions }) {
+  const indexes = files.filter((file) => decisionPlacePattern.test(file) && decisionIndexPattern.test(file));
+  const problems = runDoctor({ repo: root }).warnings
+    .filter(({ code, path }) => code === 'duplicate-decision-id' || (code === 'broken-link' && indexes.includes(path)))
+    .map(({ path, message }) => `${path}: ${message}`);
+  if (indexes.length && !decisions.length) problems.push('No decision was recognized, so nothing was checked. Give each record an ID such as D-1 or ADR-001.');
+  for (const { path } of decisions.filter(({ unnamed }) => unnamed)) problems.push(`${path} holds a decision without an ID. Give it its own heading with an ID.`);
+  for (const path of indexes) {
+    for (const { line } of visibleMarkdownLines(read(path))) {
+      const [, id, status] = /^\|\s*((?:ADR-|D-?)?\d+)\s*\|\s*([^|]*?)\s*\|/.exec(line) ?? [];
+      const record = decisions.find((item) => item.id === id);
+      if (id && !record) problems.push(`${path} lists ${id}, but there is no such record.`);
+      else if (/^(?:active|accepted)\b/i.test(status) && !record.active) problems.push(`${path} calls ${id} "${status}", its record does not.`);
+    }
+  }
+  return problems;
 }
 
 // GitHub keeps required checks in two places: rulesets and the older branch protection.
 export function requiredCheckNames(ask, branch) {
   const name = encodeURIComponent(branch);
-  const rules = ask(`repos/{owner}/{repo}/rules/branches/${name}?per_page=100`);
-  const { protection } = ask(`repos/{owner}/{repo}/branches/${name}`);
+  const rules = ask(`rules/branches/${name}?per_page=100`);
+  const { protection } = ask(`branches/${name}`);
   return new Set([
     ...rules.flatMap((rule) => rule.type === 'required_status_checks' ? rule.parameters.required_status_checks.map(({ context }) => context) : []),
     ...(protection?.required_status_checks?.contexts ?? []),
   ]);
 }
 
+// In CI the event names the repository that receives the change, also for a fork.
 function askGitHub(root, path) {
-  try {
-    return JSON.parse(execFileSync('gh', ['api', path], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
-  } catch (error) {
-    throw new Error(`Cannot read the required checks from GitHub: ${String(error.stderr || error.message).trim()}`);
-  }
+  const url = `repos/${process.env.GITHUB_REPOSITORY || '{owner}/{repo}'}/${path}`;
+  const { status, stdout, stderr, error } = spawnSync('gh', ['api', url], { cwd: root, encoding: 'utf8', timeout: 20_000 });
+  if (status !== 0) throw new Error(`Could not ask GitHub for the required checks. This is not a breach; run it again. ${stderr || error?.message || ''}`.trim());
+  return JSON.parse(stdout);
 }
 
-function guardProblem(guard, { root, files, requiredChecks }) {
-  const reason = reviewGuardPattern.exec(guard) ?? openGuardPattern.exec(guard);
-  if (reason) return isPlaceholder(reason[1]) ? 'has a guard without a reason' : null;
+function guardProblem(guard, { files, read, requiredChecks }) {
+  const [, kind, reason] = /^(review only|open)\b:?\s*(.*)$/i.exec(guard) ?? [];
+  if (kind && /^(?:|<.*>|tbd|todo|none|n\/a|(?:too )?(?:hard|slow) to test)\.?$/i.test(reason)) return 'has a guard without a reason';
+  if (kind) return /^open/i.test(kind) && !issueOf(guard) ? 'has an open part without an issue' : null;
   const match = checkGuardPattern.exec(guard);
   if (!match) return 'has a guard that is not in a known form';
   const [, target, command, gate, status, badCase] = match;
   const [check, ...name] = target.split('#');
   for (const file of [check, gate]) {
     if (!files.includes(file)) return `names a guard that is not there: ${file} is not a tracked file`;
-    if (extname(file).toLowerCase() === '.md') return `names a guard that cannot fail: ${file} is a document`;
+    if (/\.(?:md|txt)$/i.test(file)) return `names a guard that cannot fail: ${file} is a document`;
   }
-  if (name.length && !readText(root, check).includes(name.join('#'))) return `names a test that is not there: ${check} does not contain "${name.join('#')}"`;
-  const runs = readText(root, gate).split('\n').some((line) => line.includes(command) && !/^\s*(?:#|\/\/|\*|<!--)/.test(line));
-  if (!runs) return `names a guard that never runs: ${gate} does not run "${command}"`;
+  const runs = (file, wanted) => (/^\.github\/workflows\//.test(file) ? workflowRuns(read(file), wanted) : read(file).split('\n').some((line) => isLive(line, wanted)));
+  for (const [file, wanted] of [[check, name.join('#')], [gate, command]]) {
+    if (wanted && !runs(file, wanted)) return `names a guard that is missing or switched off: ${file} does not run "${wanted}"`;
+  }
   if (status && requiredChecks && !requiredChecks.has(status)) return `names a guard that cannot stop a merge: the host does not require the status "${status}"`;
-  return isPlaceholder(badCase) ? 'does not name the bad case that its check failed on' : null;
+  return /^\s*(?:|<.*>|tbd|todo)$/i.test(badCase) ? 'does not name the bad case that its check failed on' : null;
 }
 
-function isPlaceholder(text) {
-  return /^(?:|<.*>|tbd|todo|none|n\/a|\.+|(?:too )?(?:hard|difficult|slow|expensive) to (?:test|check))$/i.test(text.trim().replace(/(?<=\w)\.$/, ''));
+function issueOf(guard) {
+  return /^[Oo]pen\b.*?(#\d+|\b[Ii]ssue \S*\d+|\b[A-Z]+-\d+|https?:\/\/\S+)/.exec(guard)?.[1];
 }
 
-function isOpenGuard(guard) {
-  return openGuardPattern.test(guard);
+function isLive(line, wanted) {
+  const [before, after] = line.split(wanted);
+  return after !== undefined && !/(?:^|\s)(?:#|\/\/|\*|<!--)|\b(?:skip|todo|xit|xtest)\b/.test(before) && !/^\s*\|\|\s*(?:true|:)|\b(?:skip|todo): *true/.test(after);
 }
 
-function parseGuardDebt(text) {
-  try {
-    const ids = JSON.parse(text);
-    return Array.isArray(ids) && ids.every((id) => typeof id === 'string') ? new Set(ids) : null;
-  } catch {
-    return null;
-  }
-}
-
-function readDecisions(files, read) {
-  return files.flatMap((path) => {
-    if (path === 'docs/decisions.md') {
-      const text = read(path).replace(/\r\n/g, '\n');
-      const lines = text.split('\n');
-      const headings = decisionHeadings(text);
-      return headings.map(({ id, line }, index) => (
-        parseDecision(id, path, lines.slice(line - 1, headings[index + 1] ? headings[index + 1].line - 1 : undefined).join('\n'))
-      ));
-    }
-    if (!/^docs\/adrs?\/.+\.md$/i.test(path) || /\/(?:index|readme)\.md$/i.test(path)) return [];
-    return [parseDecision(decisionFilenamePattern.exec(path)?.[1] ?? path.split('/').at(-1).slice(0, -3), path, read(path))];
+// Reads just enough YAML: the command stands in a run key, and neither its step nor its job is off or allowed to fail.
+function workflowRuns(text, command) {
+  const lines = text.split(/\r?\n/).filter((line) => /^\s*[^#\s]/.test(line)).map((line) => {
+    const [, space, dash = '', body] = /^(\s*)(- +)?(.*)$/.exec(line);
+    return { depth: space.length + dash.length, starts: Boolean(dash), body };
+  });
+  const parent = (at) => lines.findLastIndex(({ depth }, index) => index < at && depth < lines[at].depth);
+  const item = (at) => lines.findLastIndex(({ depth, starts }, index) => index <= at && starts && depth === lines[at].depth);
+  const keysBeside = (at) => lines.filter(({ depth }, index) => depth === lines[at]?.depth && parent(index) === parent(at) && item(index) === item(at));
+  return lines.some(({ body }, at) => {
+    if (!isLive(body, command)) return false;
+    let run = at;
+    while (run >= 0 && !/^run:/.test(lines[run].body)) run = parent(run);
+    return run >= 0 && ![...keysBeside(run), ...keysBeside(parent(run))].some((key) => /^(?:if:\W*false|continue-on-error:\W*true)\b/.test(key.body));
   });
 }
 
+function readDecisions(files, read) {
+  return files.filter((file) => decisionPlacePattern.test(file)).flatMap((path) => {
+    if (!decisionIndexPattern.test(path)) return [parseDecision(decisionFilenamePattern.exec(path)?.[1] ?? path.split('/').at(-1).slice(0, -3), path, read(path))];
+    if (!/decisions?\.md$/i.test(path)) return [];
+    const text = read(path).replace(/\r\n/g, '\n');
+    const starts = [{ line: 1 }, ...decisionHeadings(text)];
+    return starts.map(({ id, line }, index) => parseDecision(id, path, text.split('\n').slice(line - 1, starts[index + 1]?.line - 1 || undefined).join('\n')))
+      .filter(({ id, unnamed }) => id || unnamed);
+  });
+}
+
+// Each field stands on one line: "Guard: ...", "Owner approval: ...", "Status: ...".
 function parseDecision(id, path, text) {
   const fields = { guard: [], 'owner approval': [], status: [] };
   const body = [];
-  let open = null;
   for (const { line } of visibleMarkdownLines(text.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, ''))) {
-    const match = /^\s*(?:[-*+]\s+)?\*{0,2}(guard|owner approval|status)(?::\*{0,2}|\*{2}:)\s*(.*)$/i.exec(line);
-    if (match) {
-      const name = match[1].toLowerCase();
-      fields[name].push(match[2]);
-      open = name === 'status' ? null : fields[name];
-    } else if (open && /^\s*(?![-*+]\s|#|\*\*|[A-Z][\w ]*:)\S/.test(line)) {
-      open.push(`${open.pop()} ${line}`);
-    } else {
-      open = null;
-      body.push(line);
-    }
+    const [, name, value] = /^\s*(?:[-*+]\s+)?\*{0,2}(guard|owner approval|status)(?::\*{0,2}|\*{2}:)\s*(.*?)\s*$/i.exec(line) ?? [];
+    if (name) fields[name.toLowerCase()].push(value);
+    else body.push(line);
   }
-  const collapse = (value) => value.replace(/\s+/g, ' ').trim();
   const status = parseFrontmatter(text)?.fields.status || fields.status[0] || '';
   return {
-    id,
-    path,
-    active: !/^\W*(?:proposed|draft|deprecated|superseded|rejected)\b/i.test(status),
-    text: collapse(body.join(' ')),
-    guards: fields.guard.map(collapse),
-    approvals: fields['owner approval'].map(collapse),
+    id, path,
+    active: Boolean(id) && !/^\W*(?:proposed|draft|deprecated|superseded|rejected)\b/i.test(status),
+    unnamed: decisionIndexPattern.test(path) && fields.status.length > (id ? 1 : 0),
+    text: body.join(' ').replace(/\s+/g, ' ').trim(),
+    guards: fields.guard,
+    approvals: fields['owner approval'],
   };
 }
 

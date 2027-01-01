@@ -111,9 +111,6 @@ that fails. Group additions that have the same justification.
 
 Remove additions without a present justification.
 Preserve required protections and supported behavior.
-A fix may remove, bypass or add a fallback around a mechanism
-only when the cause of the failure is known.
-Otherwise stop and bring the owner the evidence.
 Do not invent extra consumers to justify an abstraction.
 
 ### Review

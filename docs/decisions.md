@@ -14,7 +14,8 @@
 - Why: a repository removed a background worker inside a bug fix. No decision covered it, and a later fallback broke the restored rule while every check was green.
 - Rejected: a warning. Nobody has to act on it.
 - Consequences: the gate fails when `main` does not require the status that a guard names.
-- Guard: `scripts/harness-doctor.mjs` runs as `node scripts/harness-doctor.mjs --decision-gate origin/main --required-on main` in `.github/workflows/template-fitness.yml`, blocks merge as `template-fitness`; seen failing on a new record without a Guard line
+- Guard: `scripts/harness-doctor.mjs` runs as `node scripts/harness-doctor.mjs --decision-gate "origin/$BASE" --required-on "$BASE"` in `.github/workflows/template-fitness.yml`, blocks merge as `template-fitness`; seen failing on a new record without a Guard line
+- Guard: `scripts/harness-doctor.test.mjs#decision gate passes the decisions of this repository` runs as `node --test scripts/*.test.mjs` in `.github/workflows/template-fitness.yml`, blocks merge as `template-fitness`; seen failing on a gate step with `if: false`
 
 ## D-2: Always-on guidance stays thin
 
@@ -24,7 +25,7 @@
 - Why: every agent pays for these lines in every session.
 - Rejected: a limit by review only. The files grew one good reason at a time.
 - Consequences: detail moves behind a route.
-- Guard: `scripts/template-fitness.mjs` runs as `node scripts/template-fitness.mjs` in `.github/workflows/template-fitness.yml`, blocks merge as `template-fitness`; seen failing on an `AGENTS.md` with 81 lines
+- Guard: `scripts/template-fitness.test.mjs#rejects an AGENTS.md that is one line too long` runs as `node --test scripts/*.test.mjs` in `.github/workflows/template-fitness.yml`, blocks merge as `template-fitness`; seen failing on an `AGENTS.md` with 81 lines
 
 ## D-3: The planner is read-only
 

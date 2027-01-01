@@ -19,7 +19,8 @@ This repo maintains the Harness Engineering Bootstrap template. Dogfood it as an
 - Template rule changes must update `docs/dogfooding.md` or `scripts/template-fitness.mjs` in the same PR when the new rule changes how this repo should dogfood the template.
 - Reject additions that merely make the template more comprehensive without improving routing, enforcement, or context economy.
 - Update `CHANGELOG.md` for user-facing template changes.
-- Do not remove, bypass or add a fallback around a check, boundary or other guard while the cause of the failure is unknown. Loosening a decision or its guard needs the owner's words.
+- Prove the cause before removing, bypassing, or adding a fallback around a worker, queue, cache, transaction, boundary, or check. If the cause or the governing decision is missing, stop and bring the evidence to the owner.
+- Get the owner's approval before weakening a decision or its enforcement.
 
 ## Checks
 
