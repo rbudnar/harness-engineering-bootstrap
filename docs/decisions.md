@@ -13,7 +13,7 @@
 - Decision: an active decision names what stops a violation, in the form of the template's [Guard section](../templates/Harness%20Engineering%20Bootstrap.md#guard-what-holds-a-decision).
 - Why: a repository removed a background worker inside a bug fix. No decision covered it, and a later fallback broke the restored rule while every check was green.
 - Rejected: a warning. Nobody has to act on it.
-- Consequences: the gate fails when `main` does not require the status that a guard names.
+- Consequences: the gate fails when `main` does not require the status that a guard names. Changes to the gate itself need the owner's look: every merge here waits for the owner's own yes, and only the owner's account can merge a pull request past the missing approval.
 - Guard: `scripts/harness-doctor.mjs` runs as `node scripts/harness-doctor.mjs --decision-gate "origin/$BASE" --required-on "$BASE"` in `.github/workflows/template-fitness.yml`, blocks merge as `template-fitness`; seen failing on a new record without a Guard line
 - Guard: `scripts/harness-doctor.test.mjs#decision gate passes the decisions of this repository` runs as `node --test scripts/*.test.mjs` in `.github/workflows/template-fitness.yml`, blocks merge as `template-fitness`; seen failing on a gate step with `if: false`
 

@@ -16,7 +16,7 @@ Released HEB sections use `## vX.Y.Z - YYYY-MM-DD`; see `docs/releases.md` for t
 
 ### Planner And Metadata
 
-- `harness-doctor.mjs --decision-gate <base ref>` exits 1 on an active decision without a valid guard, on a guard that is plainly switched off, and on an index that does not match its records. `--required-on <branch>` also asks GitHub whether the named statuses are required; exit 2 means that it could not look. The audit mode still exits 0.
+- `harness-doctor.mjs --decision-gate <base ref>` exits 1 on an active decision without a valid guard, on a step or job with the literal `if: false` or `continue-on-error: true`, on an index row or link without its own record, on an ID used twice, and on a status that differs. `--required-on <branch>` also asks GitHub whether the named statuses are required; exit 2 means that it could not look. The audit mode still exits 0.
 - The doctor now recognizes decision files named by number only, such as `001-title.md`, and log headings without a colon, such as `## D-1 Title`. It skipped both without a word.
 - Bootstrap plans name the decision gate under decision memory.
 

@@ -335,10 +335,11 @@ Each field stands on one line. A record lives in `docs/decisions.md` or in a fol
 
 Run `node scripts/harness-doctor.mjs --decision-gate <base ref>` in the quality gate, as a required status, from the first day. It needs the history of the base branch, and in CI the merge result. Take the base from the CI event. On GitHub, add `--required-on <branch>`: it asks whether the named statuses are required. On another host, show once that a change with a red status cannot merge. An existing repo lists the IDs of its unguarded decisions once in `docs/decision-guard-debt.txt`. That list can only get shorter, and a new or changed decision cannot use it.
 
-The gate finds guards that are missing, broken or plainly switched off (`if: false`, `continue-on-error: true`, a skipped test). Everything else in a guard line is declared, not proven: wrappers, other conditions, and release steps. GitHub counts a skipped job as passed, so do not put a condition on a required job. These questions stay with a reviewer:
+The gate fails when a named file, test name or command is not there, when the command's step or job has the literal `if: false` or `continue-on-error: true`, and when the named test is marked as skipped on its own line. In an index it fails on a row or link without a record, a row that links to another record, an ID used twice, and a status that differs. Everything else is declared, not proven: wrappers, other conditions, release steps, and a record that the index leaves out. GitHub counts a skipped job as passed, so do not put a condition on a required job. These questions stay with a reviewer:
 
 - Does the guard fit the rule, on every platform and path it covers?
 - Did the rule, or the check behind an unchanged guard, get looser?
+- Does the change touch the gate itself: its workflow, the doctor or their tests? Changes to the gate itself need the owner's look, because a switched-off job cannot report itself.
 - Did the owner really say the quoted words? An agent can type them. A repo that merges through its own script lets the script refuse a change to decisions or their checks unless the owner's words are given at merge.
 
 A rule in an instruction file becomes a decision, cited by its ID, when a violation can lose or expose data, cost money, break a release or make the product slow. Leave other rules there as guidance, and do not call them enforced.

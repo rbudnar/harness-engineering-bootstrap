@@ -1342,6 +1342,7 @@ test('warns about a repeated ID in split decisions that are named by number only
 const ciFile = 'jobs:\n  test:\n    steps:\n      - run: node --test checks/*.test.mjs\n      # - run: node checks/retired.mjs\n';
 const workerTest = "test('rejects a query outside the worker', () => {});\n";
 const workerGuard = 'Guard: `checks/worker.test.mjs#rejects a query outside the worker` runs as `node --test checks/*.test.mjs` in `.github/workflows/ci.yml`, blocks merge as `test`; seen failing on a query opened outside the worker';
+const reviewGuard = 'Guard: review only: a person must judge the wording';
 const debtFile = 'docs/decision-guard-debt.txt';
 
 test('decision gate passes checked and review-only decisions in both layouts', (t) => {
@@ -1399,6 +1400,8 @@ for (const [description, workflow] of [
   ['its step is off in expression form', ciFile.replace('      - run: node --test', '      - name: Tests\n        if: ${{ false }}\n        run: node --test')],
   ['its job is off', ciFile.replace('    steps:', '    if: false\n    steps:')],
   ['its step may fail', ciFile.replace('*.test.mjs\n', '*.test.mjs\n        continue-on-error: true\n')],
+  ['its step is off under a quoted key', ciFile.replace('      - run: node --test', '      - "if": false\n        run: node --test')],
+  ['its step is off and a comment says why', ciFile.replace('      - run: node --test', '      - if: false # slow\n        run: node --test')],
   ['its job may fail', ciFile.replace('    steps:', '    continue-on-error: true\n    steps:')],
   ['its command stands only in an environment value', ciFile.replace('      - run: node --test', '      - run: echo ok\n        env:\n          CHECK: node --test')],
   ['its command stands only behind a comment sign', ciFile.replace('run: node --test', 'run: echo ok # node --test')],
@@ -1412,6 +1415,19 @@ for (const [description, workflow] of [
     const { status, output } = decisionGate(root);
     assert.equal(status, 1, output);
     assert.match(output, /D-1 .*ci\.yml does not run "node --test checks\/\*\.test\.mjs"/);
+  });
+}
+
+for (const [description, workflow] of [
+  ['a step condition that starts with false', ciFile.replace('      - run: node --test', '      - if: ${{ false == inputs.skip_checks }}\n        run: node --test')],
+  ['a job that may fail only under a condition', ciFile.replace('    steps:', '    continue-on-error: ${{ true == inputs.trial }}\n    steps:')],
+  ['a quoted run key', ciFile.replace('- run: node --test', '- "run": node --test')],
+  ['an option named skip before the command', ciFile.replace('run: node --test', 'run: npm run build -- --skip-docs && node --test')],
+]) {
+  test('decision gate accepts ' + description, (t) => {
+    const root = makeGateRepo(t, { 'docs/adr/D-1-worker.md': workerGuard + '\n', '.github/workflows/ci.yml': workflow });
+    const { status, output } = decisionGate(root);
+    assert.equal(status, 0, output);
   });
 }
 
@@ -1429,9 +1445,13 @@ for (const [description, files, expected] of [
   ['an active log section without an ID', { 'docs/decisions.md': '# Decisions\n\n## D-7: Tone\n\nStatus: Active\n\nGuard: review only: a person must judge it\n\n## Use a cache\n\nStatus: Active\n' }, /docs\/decisions\.md holds a decision without an ID/],
   ['an active log section without an ID before the first record', { 'docs/decisions.md': '# Decisions\n\n## Use a cache\n\nStatus: Active\n\n## D-7: Tone\n\nGuard: review only: a person must judge it\n' }, /docs\/decisions\.md holds a decision without an ID/],
   ['an index row without a record', { 'docs/adr/INDEX.md': '| ID | Status |\n|---|---|\n| D-1 | Active |\n| D-9 | Active |\n' }, /INDEX\.md lists D-9, but there is no such record/],
-  ['an index link without a record', { 'docs/adr/INDEX.md': '- [Cache](009-cache.md)\n' }, /INDEX\.md: internal link target does not exist: 009-cache\.md/],
+  ['an index link without a record', { 'docs/adr/INDEX.md': '- [Cache](009-cache.md)\n' }, /INDEX\.md lists docs\/adr\/009-cache\.md, but there is no such record/],
   ['an ID that is used twice', { 'docs/adrs/D-1-other.md': '# Other\n\nGuard: review only: a person must judge it\n' }, /D-1 is declared more than once/],
   ['a record that is only proposed while the index calls it active', { 'docs/adr/INDEX.md': '| ID | Status |\n|---|---|\n| D-2 | Active |\n', 'docs/adr/D-2-cache.md': '# Cache\n\nStatus: Proposed\n' }, /INDEX\.md calls D-2 "Active", its record does not/],
+  ['an index that calls an active record proposed', { 'docs/adr/INDEX.md': '| ID | Status |\n|---|---|\n| D-1 | Proposed |\n' }, /INDEX\.md calls D-1 "Proposed", its record does not/],
+  ['an index row that links to another record', { 'docs/adr/INDEX.md': '| ID | Status | Detail |\n|---|---|---|\n| D-1 | Active | [D-1](D-2-tone.md) |\n', 'docs/adr/D-2-tone.md': reviewGuard + '\n' }, /INDEX\.md links D-1 to another record/],
+  ['an index row that links to another section of the log', { 'docs/decisions.md': '| ID | Status | Detail |\n|---|---|---|\n| D-7 | Active | [D-7](#d-8-style) |\n\n## D-7: Tone\n\n' + reviewGuard + '\n\n## D-8: Style\n\n' + reviewGuard + '\n' }, /decisions\.md links D-7 to another record/],
+  ['an ID that two logs share', { 'docs/decisions.md': '## D-7: Tone\n\n' + reviewGuard + '\n', 'packages/api/decisions.md': '## D-7: Cache\n\n' + reviewGuard + '\n' }, /D-7 is declared more than once: docs\/decisions\.md and packages\/api\/decisions\.md/],
 ]) {
   test('decision gate blocks ' + description + ', also beside a good record', (t) => {
     const root = makeGateRepo(t, { 'docs/adr/D-1-worker.md': workerGuard + '\n' });
@@ -1444,6 +1464,14 @@ for (const [description, files, expected] of [
     assert.match(output, expected);
   });
 }
+
+test('decision gate lets an old log with a dead background link adopt it', (t) => {
+  const root = makeGateRepo(t, { 'docs/decisions.md': '| ID | Status |\n|---|---|\n| D-1 | Active |\n\n## D-1: Worker\n\nBackground: [notes](notes.md), [older rule](adr/D-0-old.md)\n' });
+  write(debtFile, 'D-1\n', root);
+  git(root, 'add', '-A');
+  const { status, output } = decisionGate(root);
+  assert.equal(status, 0, output);
+});
 
 test('decision gate follows a record that moves from the log to its own file', (t) => {
   const root = makeGateRepo(t, { 'docs/decisions.md': '| ID | Status |\n|---|---|\n| D-1 | Active |\n\n## D-1: Worker\n\n' + workerGuard + '\n' });
@@ -1552,7 +1580,6 @@ test('decision gate takes a retired decision off the list', (t) => {
   assert.equal(status, 0, output);
 });
 
-const reviewGuard = 'Guard: review only: a person must judge the wording';
 const openGuard = 'Guard: open: second platform, issue 7';
 const firstApproval = 'Owner approval: 2026-01-01, planning call: "use the worker"';
 for (const [description, before, after] of [

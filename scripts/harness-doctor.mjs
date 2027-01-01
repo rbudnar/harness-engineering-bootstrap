@@ -51,6 +51,9 @@ const decisionHeadingPattern = new RegExp('^ {0,3}#{1,6}[ \\t]+((' + decisionIdP
 const decisionFilenamePattern = /^(?:.*\/)?(?:adrs?|decisions?)\/(?:[^/]+\/)*((?:ADR-|D-?)?\d+(?!-\d\d-\d\d))(?:-[^/]+)?\.[mM][dD]$/;
 const decisionPlacePattern = /^(?!(?:.*\/)?(?:fixtures?|templates?|vendor)\/)(?:.*\/)?(?:adrs?|decisions?)(?:\/.*)?\.md$/i;
 const decisionIndexPattern = /(?:^|\/)(?:index|readme|decisions?)\.md$/i;
+const inactivePattern = /^\W*(?:proposed|draft|deprecated|superseded|rejected)\b/i;
+// The whole value is the literal, so an expression that only starts with it does not match.
+const switchedOffPattern = /^(["']?)(?:if\1\s*:[\s"']*(?:\$\{\{\s*)?false|continue-on-error\1\s*:[\s"']*(?:\$\{\{\s*)?true)(?:\s*\}\})?["']?(?:\s+#.*)?\s*$/i;
 const guardDebtFile = 'docs/decision-guard-debt.txt';
 const checkGuardPattern = /^`([^`]+)` runs as `([^`]+)` in `([^`]+)`, blocks (?:merge as `([^`]+)`|release); seen failing on\b:?(.*)$/i;
 
@@ -381,7 +384,7 @@ function decisionHeadings(text) {
   return declarations;
 }
 
-// Blocks on decisions that nothing guards. A guard is a declaration: this finds missing, broken and switched-off ones.
+// Blocks on decisions that nothing guards. A guard is a declaration: this finds missing ones and literal off switches.
 // Whether a check can really fail, fits its rule and runs to the end stays with a reviewer.
 export function runDecisionGate({ repo, base, requiredChecks = null }) {
   const root = resolve(repo);
@@ -448,20 +451,34 @@ export function runDecisionGate({ repo, base, requiredChecks = null }) {
   return { failures, summary: [`${active.length} active decisions, ${unguarded.length} without a guard${unguarded.map((id) => ` ${id}`)}`, ...open] };
 }
 
-// The index is the list of decisions: each line needs its record, and both agree on what is active.
+// An index routes to records: each ID and link above the first record needs its own record, and both agree on what is active.
 function decisionIndexProblems({ root, files, read, decisions }) {
   const indexes = files.filter((file) => decisionPlacePattern.test(file) && decisionIndexPattern.test(file));
-  const problems = runDoctor({ repo: root }).warnings
-    .filter(({ code, path }) => code === 'duplicate-decision-id' || (code === 'broken-link' && indexes.includes(path)))
-    .map(({ path, message }) => `${path}: ${message}`);
+  const problems = decisions.filter(({ unnamed }) => unnamed).map(({ path }) => `${path} holds a decision without an ID. Give it its own heading with an ID.`);
   if (indexes.length && !decisions.length) problems.push('No decision was recognized, so nothing was checked. Give each record an ID such as D-1 or ADR-001.');
-  for (const { path } of decisions.filter(({ unnamed }) => unnamed)) problems.push(`${path} holds a decision without an ID. Give it its own heading with an ID.`);
+  for (const decision of decisions.filter(({ id }) => id)) {
+    const first = decisions.find(({ id }) => id === decision.id);
+    if (first !== decision) problems.push(`${decision.id} is declared more than once: ${first.path} and ${decision.path}.`);
+  }
   for (const path of indexes) {
-    for (const { line } of visibleMarkdownLines(read(path))) {
-      const [, id, status] = /^\|\s*((?:ADR-|D-?)?\d+)\s*\|\s*([^|]*?)\s*\|/.exec(line) ?? [];
+    const text = read(path);
+    const end = decisionHeadings(text)[0]?.line ?? Infinity;
+    const routes = extractMarkdownLinks(text).filter(({ href, line }) => href && line < end).map(({ href, line }) => {
+      const target = href.startsWith('#') ? path : resolveInternalLinkTarget({ root, fromFile: path, href });
+      const records = decisions.filter((item) => item.id && item.path === target);
+      return { line, target, record: records.find(({ id }) => `${href.split('#')[1]}-`.toLowerCase().startsWith(`${id}-`.toLowerCase())) ?? (records.length === 1 ? records[0] : null) };
+    });
+    for (const { target } of routes) {
+      if (decisionPlacePattern.test(target) && !files.includes(target)) problems.push(`${path} lists ${target}, but there is no such record.`);
+    }
+    for (const { line, lineNumber } of visibleMarkdownLines(text)) {
+      const [, id, status] = (lineNumber < end && /^\|\s*((?:ADR-|D-?)?\d+)\s*\|\s*([^|]*?)\s*\|/.exec(line)) || [];
       const record = decisions.find((item) => item.id === id);
-      if (id && !record) problems.push(`${path} lists ${id}, but there is no such record.`);
-      else if (/^(?:active|accepted)\b/i.test(status) && !record.active) problems.push(`${path} calls ${id} "${status}", its record does not.`);
+      const linked = routes.filter((route) => route.line === lineNumber && route.record).map((route) => route.record);
+      if (!id) continue;
+      if (!record) problems.push(`${path} lists ${id}, but there is no such record.`);
+      else if ((record.active ? inactivePattern : /^(?:active|accepted)\b/i).test(status)) problems.push(`${path} calls ${id} "${status}", its record does not.`);
+      if (record && linked.length && !linked.includes(record)) problems.push(`${path} links ${id} to another record.`);
     }
   }
   return problems;
@@ -512,7 +529,7 @@ function issueOf(guard) {
 
 function isLive(line, wanted) {
   const [before, after] = line.split(wanted);
-  return after !== undefined && !/(?:^|\s)(?:#|\/\/|\*|<!--)|\b(?:skip|todo|xit|xtest)\b/.test(before) && !/^\s*\|\|\s*(?:true|:)|\b(?:skip|todo): *true/.test(after);
+  return after !== undefined && !/(?:^|\s)(?:#|\/\/|\*|<!--)|\.(?:skip|todo)\b|\b(?:xit|xtest)\b/.test(before) && !/^\s*\|\|\s*(?:true|:)|\b(?:skip|todo): *true/.test(after);
 }
 
 // Reads just enough YAML: the command stands in a run key, and neither its step nor its job is off or allowed to fail.
@@ -527,8 +544,8 @@ function workflowRuns(text, command) {
   return lines.some(({ body }, at) => {
     if (!isLive(body, command)) return false;
     let run = at;
-    while (run >= 0 && !/^run:/.test(lines[run].body)) run = parent(run);
-    return run >= 0 && ![...keysBeside(run), ...keysBeside(parent(run))].some((key) => /^(?:if:\W*false|continue-on-error:\W*true)\b/.test(key.body));
+    while (run >= 0 && !/^(["']?)run\1\s*:/.test(lines[run].body)) run = parent(run);
+    return run >= 0 && ![...keysBeside(run), ...keysBeside(parent(run))].some((key) => switchedOffPattern.test(key.body));
   });
 }
 
@@ -555,7 +572,7 @@ function parseDecision(id, path, text) {
   const status = parseFrontmatter(text)?.fields.status || fields.status[0] || '';
   return {
     id, path,
-    active: Boolean(id) && !/^\W*(?:proposed|draft|deprecated|superseded|rejected)\b/i.test(status),
+    active: Boolean(id) && !inactivePattern.test(status),
     unnamed: decisionIndexPattern.test(path) && fields.status.length > (id ? 1 : 0),
     text: body.join(' ').replace(/\s+/g, ' ').trim(),
     guards: fields.guard,
