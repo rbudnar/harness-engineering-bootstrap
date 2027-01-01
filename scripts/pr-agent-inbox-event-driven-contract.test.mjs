@@ -7,7 +7,7 @@ import { test } from 'node:test';
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 function read(path) {
-  return readFileSync(resolve(repoRoot, path), 'utf8');
+  return readFileSync(resolve(repoRoot, path), 'utf8').replaceAll('\r\n', '\n');
 }
 
 function assertExists(path) {

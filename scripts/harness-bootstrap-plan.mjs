@@ -671,7 +671,12 @@ export function parseArgs(args) {
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
-    if (arg === 'init') {
+    if (arg === 'rules') {
+      if (parsed.command !== 'plan' || !args[i + 1]) throw new Error('rules requires one or more paths.');
+      parsed.command = 'rules';
+      parsed.paths = args.slice(i + 1);
+      break;
+    } else if (arg === 'init') {
       if (parsed.command !== 'plan') throw new Error('Only one command is supported: init.');
       parsed.command = 'init';
     } else if (arg === '--help' || arg === '-h') {
@@ -6143,6 +6148,7 @@ Read-only survey and bootstrap plan generator.
 
 Commands:
   init                Print a first-time bootstrap plan. Dry-run only; --write is not implemented.
+  rules <paths...>    Print registered rules for repository-relative paths. Set --repo before rules.
 
 Options:
   --repo <path>       Repository to survey. Defaults to the current directory.
@@ -6158,6 +6164,13 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
     printHelp();
+    return;
+  }
+
+  if (args.command === 'rules') {
+    const { lookupRules } = await import('./rule-lookup.mjs');
+    const rules = lookupRules(args.repo, args.paths);
+    console.log(rules.length ? rules.join('\n') : '0 registered rules');
     return;
   }
 

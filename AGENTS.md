@@ -5,6 +5,7 @@ This repo maintains the Harness Engineering Bootstrap template. Dogfood it as an
 ## First Reads
 
 - Start with `README.md` for the repo map.
+- Run `node scripts/harness-bootstrap-plan.mjs rules <paths...>` before you plan or edit. Quote the result in the plan and rerun when scope grows.
 - Read `docs/dogfooding.md` before accepting automated harness suggestions.
 - Open `docs/repo-contracts/INDEX.md` only when changing automation that depends on external repository, service, or API semantics.
 - Open `templates/Harness Engineering Bootstrap.md` only when editing or reviewing the template.
@@ -19,6 +20,10 @@ This repo maintains the Harness Engineering Bootstrap template. Dogfood it as an
 - Reject additions that merely make the template more comprehensive without improving routing, enforcement, or context economy.
 - Prove the cause before removing, bypassing, or adding a fallback around a worker, queue, cache, transaction, boundary, or check.
 - Update `CHANGELOG.md` for user-facing template changes.
+
+## Review
+
+- Run the rule lookup on old and new changed paths in the existing independent review. Check the base for removals. Report broken rules and loosened rules or checks, one per line. A looser rule waits for the owner.
 
 ## Checks
 

@@ -39,9 +39,53 @@ test('unresolved outdated review thread still blocks until resolved', () => {
 
   assert.equal(result.clean, false);
   assert.equal(result.agentAttention, true);
-  assert.equal(result.statusState, 'failure');
+  assert.equal(result.statusState, 'pending');
   assert.equal(result.items[0].kind, 'review_thread');
 });
+
+const ruleApproval = {
+  id: 10, commit_id: 'abc123', user: { login: 'reviewer', node_id: 'U_reviewer' },
+  submitted_at: '2026-06-01T11:00:00Z', state: 'COMMENTED', body: 'Rule review: clean', author_association: 'COLLABORATOR',
+};
+
+for (const [name, input, state, reason] of [
+  ['no review', {}, 'pending', /independent rule review/],
+  ['review of an old head', { reviews: [{ ...ruleApproval, commit_id: 'old' }] }, 'pending', /independent rule review/],
+  ['open thread', { reviews: [ruleApproval], reviewThreads: [thread()] }, 'pending', /open review thread/],
+  ['author’s own claim', { reviews: [{ ...ruleApproval, user: { login: 'author', node_id: 'U_author' } }] }, 'pending', /independent rule review/],
+  ['author renamed their login', { reviews: [{ ...ruleApproval, user: { login: 'old-author', node_id: 'U_author' } }] }, 'pending', /independent rule review/],
+  ['missing author node ID', { reviews: [ruleApproval], prView: { author: { login: 'author' } } }, 'pending', /evidence unavailable/],
+  ['missing reviewer node ID', { reviews: [{ ...ruleApproval, user: { login: 'reviewer' } }] }, 'pending', /incomplete reviewer identity/],
+  ['clean', { reviews: [ruleApproval] }, 'success', /reviewer/],
+  ['unaffiliated review', { reviews: [{ ...ruleApproval, author_association: 'NONE' }] }, 'pending', /independent rule review/],
+  ['configured hosted review', { reviews: [{ ...ruleApproval, author_association: 'NONE',
+    user: { login: 'hosted-reviewer[bot]', node_id: 'BOT_kgDOC98s_g' } }] }, 'success', /hosted-reviewer/],
+  ['nothing to check', { ruleScope: { needed: false } }, 'success', /no rules need review/i],
+  ['reviewer results out of order', { reviews: [{ ...ruleApproval, id: 11,
+    submitted_at: '2026-06-01T12:00:00Z', body: 'Rule review: blocked' }, ruleApproval] }, 'pending', /blocked/],
+  ['reviewer submits an old-head review later', { reviews: [ruleApproval, { ...ruleApproval, id: 11,
+    submitted_at: '2026-06-01T12:00:00Z', commit_id: 'old', body: 'Rule review: blocked' }] }, 'success', /reviewer/],
+  ['unqualified approval', { reviews: [{ ...ruleApproval, state: 'APPROVED', body: '' }] }, 'pending', /independent rule review/],
+  ['unqualified approval after a blocker', { reviews: [ruleApproval, {
+    ...ruleApproval, id: 11, user: { login: 'second-reviewer', node_id: 'U_second' }, body: 'Rule review: blocked',
+  }, {
+    ...ruleApproval, id: 12, user: { login: 'second-reviewer', node_id: 'U_second' }, state: 'APPROVED', body: '',
+  }] }, 'pending', /blocked/],
+  ['unavailable lookup', { reviews: [ruleApproval], ruleScope: { error: 'Rule lookup unavailable' } }, 'pending', /lookup unavailable/],
+  ['looser rule', { reviews: [{ ...ruleApproval, body: 'Rule review: loosened' }] }, 'pending', /owner/],
+  ['owner disposition', { reviews: [{ ...ruleApproval, body: 'Rule review: loosened' }, {
+    ...ruleApproval, id: 11, submitted_at: '2026-06-01T12:00:00Z', user: { login: 'owner', node_id: 'U_owner' },
+    author_association: 'OWNER', body: 'Rule review: owner approved',
+  }] }, 'success', /owner/],
+]) {
+  test(`rule status with ${name}`, () => {
+    const result = analyzeInbox(data({
+      prView: { author: { login: 'author', id: 'U_author' } }, ruleScope: { needed: true }, ...input,
+    }));
+    assert.equal(result.statusState, state);
+    assert.match(result.statusDescription, reason);
+  });
+}
 
 test('fetchReviewThreads unwraps gh GraphQL data responses', () => {
   const rows = fetchReviewThreads(fakeClient({
@@ -923,6 +967,17 @@ test('status publishing writes durable state to the PR head commit', () => {
   assert.ok(post.args.includes('context=agent-inbox-clean'));
 });
 
+test('status publishing sends pending when the exact head awaits rule review', () => {
+  const client = fakeClient();
+  const result = analyzeInbox(data({
+    prView: { author: { login: 'author', id: 'U_author' } }, ruleScope: { needed: true },
+  }));
+  publishStatus(client, result);
+
+  const post = client.calls.find((call) => call.args.includes('repos/owner/repo/statuses/abc123'));
+  assert.ok(post?.args.includes('state=pending'));
+});
+
 test('status publishing skips unchanged head status', () => {
   const client = fakeClient({
     responses: {
@@ -1108,6 +1163,7 @@ function data(overrides = {}) {
     reviewComments: overrides.reviewComments ?? [],
     issueComments: overrides.issueComments ?? [],
     reviews: overrides.reviews ?? [],
+    ruleScope: overrides.ruleScope ?? { needed: false },
     branchProtection: Object.hasOwn(overrides, 'branchProtection') ? overrides.branchProtection : {
       required_status_checks: { contexts: [] },
     },

@@ -1,9 +1,9 @@
 ---
 status: active
 owner: HEB maintainers
-source_of_truth: GitHub Actions, REST, GraphQL, and branch-protection docs checked 2026-08-25
-last_reviewed: 2026-08-25
-review_after: 2026-11-25
+source_of_truth: GitHub Actions security guidance, REST and GraphQL APIs, and branch protection
+last_reviewed: 2027-01-01
+review_after: 2027-04-01
 provenance: Event-driven Agent Inbox dogfooding contract
 ---
 
@@ -13,7 +13,12 @@ Read this before changing either Inbox workflow, `scripts/pr-agent-inbox.mjs`, o
 
 ## Contract
 
-- `agent-inbox-clean` is a PR-head commit status for agent actionability, not total mergeability. It succeeds for clean or human-only waiting state and fails only when agents can act. Native GitHub review, conversation, and required-check gates remain authoritative.
+- `agent-inbox-clean` is a PR-head commit status. Rule review and open threads can keep it pending. Otherwise it fails for agent-actionable work and succeeds when that work is clear. Native review, conversation, and required-check gates remain authoritative.
+- For rule review, the publisher reads the exact base and head as Git objects and keeps executing the trusted checkout. A change to a marked rule or check file, a decision record, or a path covered by a judgment rule needs review. Mark a runner file if it holds a rule. The lookup cannot infer whether a runner still calls a check. An unavailable lookup or a head that lacks the current base stays pending.
+- Use the existing GitHub PR review. Put broken rules and loosened checks on separate lines. End the review body with `Rule review: clean`, `Rule review: blocked`, or `Rule review: loosened`. A submitted comment review or approval can clear the rule status. When an owner accepts a loosened rule, the owner ends a later review with `Rule review: owner approved`. Record any native gate override with the owner’s reason.
+- Accept reviews from repository owners, members, collaborators, or the existing hosted reviewer. Bind the hosted reviewer to its GitHub node ID. A review under the PR author’s account never counts. An approval without a rule result leaves earlier rule findings in place.
+- The host provides the PR author, review account, submission, commit ID, and thread state. It cannot prove which model or person used an account, who wrote the commits, whether the reviewer read the rules, or the base a reviewer saw. A top-level comment is not a review. GitHub can retain a status between snapshots and during outages.
+- See [REST reviews](https://docs.github.com/en/rest/pulls/reviews#list-reviews-for-a-pull-request) and [trusted publisher guidance](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target).
 - The sticky comment uses `<!-- agent-inbox:v1 -->`; unresolved GraphQL review threads, active requested-changes reviews, draft state, merge conflicts, branch-behind state, and required checks feed the portable state model.
 - The Inbox has no polling schedule. Direct base-owned PR lifecycle events, an exact authorized `/agent-inbox refresh`, an exact PR or bounded open-PR manual dispatch, successful `PR Agent Inbox Signal` completions, and completed `Template Fitness` runs (regardless of conclusion) are its only wakeups.
 - Review and review-comment events enter only through `.github/workflows/pr-agent-inbox-signal.yml`. That workflow is a GitHub-hosted, one-minute, zero-permission no-op: no checkout, artifact, cache, secret, event interpolation, or PR code execution. The publisher consumes no upstream data or code; it treats the completion only as a wakeup and rereads current GitHub API state.
@@ -41,7 +46,7 @@ GitHub Actions has no immutable base-owned `pull_request_review_thread` trigger.
 
 ## Lift-and-shift
 
-Copy both workflows, the Inbox script and both Inbox test files. Then replace the canonical producer paths/IDs, required check names, permissions, and repo-local fitness ownership with live evidence from the target repository. Keep the publisher base-owned and treat an unmerged PR as preparation only; workflow activation occurs only after an explicitly authorized merge.
+Copy both workflows, the Inbox and lookup scripts, and their tests. Verify the producer paths and IDs, hosted reviewer ID, required check names, permissions, and fitness ownership in the target repo. Keep the publisher base-owned. Activate it through the normal merge process.
 
 ## Revisit
 

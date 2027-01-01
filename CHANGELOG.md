@@ -8,7 +8,7 @@ Released HEB sections use `## vX.Y.Z - YYYY-MM-DD`; see `docs/releases.md` for t
 
 ### Template Changes
 
-- Put testable decisions in tests and route judgment rules through the existing PR review with the `decision-check` skill.
+- Put testable rules in their checks and keep decision records for rules that need judgment. Look up rules by path before work and use the existing independent review for judgment rules and changes to rule enforcement.
 
 ### Planner And Metadata
 

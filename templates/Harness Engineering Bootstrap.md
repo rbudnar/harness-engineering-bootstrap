@@ -228,7 +228,7 @@ Example task router:
 | Test change | `docs/testing.md` |
 | External SQL/data change | `docs/data-contracts/INDEX.md`, relevant contract |
 | Cross-repo dependency change | `docs/repo-contracts/INDEX.md`, relevant contract |
-| Established-pattern change | decision index/router, then relevant active decision |
+| Planned change | Rule lookup on the planned paths, then matching decisions |
 | Domain behavior change | relevant domain doc or glossary |
 | Large multi-step work | active execution plan, then task docs |
 ```
@@ -247,61 +247,12 @@ Include:
 
 ### Decision Memory: `docs/decisions.md` or `docs/adr/`
 
-Put a rule in a test whenever the test can hold it. Put the reason and who decided it in the test's failure message or one comment, and see the test fail on a real bad case before accepting it. For a mixed rule, test the part a test can hold and record the rest. Retire a record once tests hold the whole rule. Apply this when touching an old record.
-
-Use `docs/decisions.md` for a small set, or `docs/adr/INDEX.md` with separate ADRs when the set is hard to scan. Keep existing routes and links working when you split it.
-
-Decision memory must be routable. Do not create a long archive that agents must read from top to bottom.
-
-Use a compact index in either format:
-
-- `docs/decisions.md` may be both the index and the decision store while the repo is small.
-- `docs/adr/INDEX.md` must be the index once decisions are split into separate files.
-
-The index should let an agent answer: "Which active decisions apply to this task or file path?"
-
-Recommended index columns:
-
-| Column | Purpose |
-|---|---|
-| ID | Stable decision ID |
-| Status | `Proposed`, `Active`, `Deprecated`, or `Superseded` |
-| Area | Short domain, such as caching, auth, SQL, UI, CI |
-| Applies To | File paths, path globs, modules, tables, services, or commands |
-| Read When | Trigger phrase for when an agent should open the decision |
-| Rule | One-sentence operational rule |
-| Detail | Link to full ADR body, or section anchor if using one file |
-
-Example:
-
-```markdown
-| ID | Status | Area | Applies To | Read When | Rule | Detail |
-|---|---|---|---|---|---|---|
-| D14 | Active | Caching | `services/*cache*` | changing what can be served stale | Resolve freshness and availability trade-offs for the affected callers. | [D14](adr/D14-cache-freshness.md) |
-```
-
-Read the index first and open only the matching records. Keep the repository's existing decision IDs and routes.
-
-Each decision must include:
-
-- Stable ID: `ADR-0001` or `D1`
-- Title
-- Status: `Proposed`, `Active`, `Deprecated`, or `Superseded`
-- Date
-- Scope
-- Area
-- Applies To
-- Read When
-- Decision
-- Why
-- Trade-offs and rejected alternatives
-- Consequences
-- Review rules, if this decision should affect PR review
-- `Supersedes` / `Superseded by`, when relevant
-
-Active decisions are current truth. Deprecated or superseded decisions are preserved for history but must not drive new code or review comments.
-
-For the PR harness check, use the existing review and its result. A test cannot decide whether a trade-off still fits, and an index only tells a reviewer where to look. Use [decision-check](skills/decision-check/SKILL.md) to check relevant decisions and changes to test enforcement. Copy it into the repo's normal skill directory if needed. Check it against a real violation and a harmless diff. Revisit it after a missed decision or repeated irrelevant findings, and retire the route when no rules or enforcement changes need it.
+- Put one `RULE:` sentence in the test, lint rule, or constraint that holds it. Use its native file name and comment syntax. Add `WHY:` only when needed. See the check fail on a real bad case. Use parameters or the CI matrix for platform branches.
+- Put the part that needs judgment in one `RULE:` sentence in `docs/decisions.md` or an active ADR under `docs/adr/`. Keep existing IDs and index links. Remove the marker when a rule is superseded or fully enforced by a check.
+- A check covers its folder by default. If it reaches farther, list every applicable repository-relative file or directory on separate `COVERS:` lines after the rule. A decision rule always lists its paths. Use `.` for the whole repository.
+- Extend the existing router when agents miss rules. For example, run `node scripts/harness-bootstrap-plan.mjs rules <paths...>`. The job launcher runs the lookup and puts the result in the job text. Check a real violation, a harmless change, and lookup time under two seconds at trial size.
+- If a rule or its check gets looser, wait for the owner. Keep this in the existing review. Use [decision-check](skills/decision-check/SKILL.md) only when there is no hosted reviewer.
+- To retire this approach, remove the lookup, its always-read instruction, and its status condition. Keep the ordinary checks.
 
 ### `docs/testing.md` - Test Strategy
 
@@ -319,7 +270,7 @@ A check proves something only if it could have failed. For UI, CLI, and data cha
 | Kind of rule | Kind of test or check |
 |---|---|
 | Boundary | Check for forbidden imports, calls, or writes across the source tree. |
-| Worker, queue, or cache placement | Check each supported runtime takes the required path. |
+| Worker, queue, or cache placement | Drive every supported platform path through the real wiring. |
 | Speed or size | Measure a limit on the real engine or device. |
 | Forbidden write | Enforce a storage constraint and test the refusal. |
 | Migration, backup, or deletion | Run against populated data and compare what must survive. |
@@ -933,6 +884,7 @@ Do not store durable project facts only in provider memory. Promote durable fact
 ## Harness Rules
 
 - Prove the cause before removing, bypassing, or adding a fallback around a worker, queue, cache, transaction, boundary, or check.
+- Run the rule lookup on your paths before you plan or edit. Quote the result in the plan. Run it again when the scope grows.
 - Active decisions are current truth; deprecated/superseded decisions are history only.
 - For large or handoff-heavy work, use a checked-in execution plan only when durable coordination justifies it; give it an explicit retirement rule and retain it after closeout only for lasting value. Use scratchpads for temporary local reasoning.
 - If code changes user-visible behavior, commands, architecture, external semantics, review expectations, or reusable non-obvious patterns, update the relevant docs in the same PR.
@@ -940,6 +892,10 @@ Do not store durable project facts only in provider memory. Promote durable fact
 - Apply the Harness Self-Correction rule above before calling the task done.
 - Run the repo's exact unified quality-gate command before declaring work complete, for example `node scripts/check.mjs`.
 - Do not add project facts to this file; put them in `docs/`.
+
+## Review
+
+- In the existing independent review, run the rule lookup on the old and new changed paths. Check the base for removed rules and checks. Report each broken rule and each rule or rule check that got looser, one line each. Send looser rules to the owner.
 ```
 
 ### `CLAUDE.md`
@@ -1453,7 +1409,7 @@ The measurement layer has four possible parts:
    - Required command: run the repo's exact unified quality-gate command, which must include harness validation once the harness exists.
    - If the repo separates checks, run the repo's exact harness validator command directly in the PR workflow too.
    - Output: CI status plus a short job summary.
-   - Have an agent or model other than the author use [decision-check](skills/decision-check/SKILL.md) on the final PR head during the existing review and include its result there. Name up to ten always-applicable rules in the review guidance, including the cause-proof rule from `AGENTS.md`.
+   - Use the existing review for rule findings on the exact head. Require a different hosting account from the author and no open review thread. With no matching judgment rule and no rule or check change, no rule review is needed. Keep uncertain results waiting.
 
 2. **Minimal local metrics baseline**
    - Run locally and in CI once the harness exists.
@@ -1643,7 +1599,7 @@ Do not treat baseline imperfections as automatic blockers. The goal is to make t
 - [ ] Create or update `docs/architecture.md`
 - [ ] Test rules where possible and keep residual judgment in `docs/decisions.md` or `docs/adr/`
 - [ ] Add a compact decision index with status, area, applies-to, read-when, rule, and detail/anchor fields
-- [ ] Route decision-check through the existing PR review for decision rules and changes to test enforcement
+- [ ] Route rules before work and through the existing independent review
 - [ ] Create or update `docs/testing.md`
 - [ ] For parsers, classifiers, planners, resolvers, migrations, command runners, or safety gates, define false-safe/false-blocking risks and a fixture matrix before review
 - [ ] Create or update `docs/ci-cd.md`
